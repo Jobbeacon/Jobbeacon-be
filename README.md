@@ -36,6 +36,10 @@ Toàn bộ cấu hình mặc định nằm ở [`src/main/resources/application.
 | `SEMANTIC_MATCHING_ENABLED` | `true` | Embed CV/vị trí mong muốn và job ở nền để gợi ý việc làm theo nghĩa; tắt thì gợi ý chỉ dựa trên graph và từ trong chức danh |
 | `SEMANTIC_MATCHING_INTERVAL` | `PT30S` | Thời gian nghỉ giữa hai lượt chạy nền |
 | `SEMANTIC_MATCHING_BATCH_SIZE` | `50` | Số CV và số job embed mỗi lượt (mỗi loại) |
+| `CHAT_DAILY_LIMIT` | `100` | Số tin nhắn chatbot mỗi user mỗi ngày (giờ Việt Nam), đếm trong Redis; vượt thì trả 429 `chat_daily_limit` trước khi gọi Gemini. `0` = không giới hạn |
+| `CHAT_LOG_ENABLED` | `true` | Ghi mỗi lượt chatbot vào `chat_turn_log`/`chat_tool_call_log` để admin thống kê (`GET /api/v1/admin/chat-stats`). Chỉ lưu tool, tham số, outcome, model, token, độ trễ; không lưu nội dung tin nhắn |
+| `CHAT_LOG_RETENTION` | `180d` | Log cũ hơn thời gian này bị xoá lúc 03:30 hằng đêm; `0d` để giữ mãi |
+| `CHAT_LOG_MAX_PENDING` | `200` | Số bản ghi tối đa chờ ghi DB; vượt quá thì bỏ bớt, chat không bị chậm |
 | `PORT` | `8080` | Cổng HTTP server |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` | Discovery server (`../Jobbeacon-discovery`); BE đăng ký với tên `jobbeacon-be`, recommendation gọi BE qua tên này |
 | `EUREKA_ENABLED` | `true` | Tắt để chạy BE không cần discovery |

@@ -54,12 +54,15 @@ public class SseChatTurnListener implements ChatTurnListener {
         cancelled.set(true);
     }
 
-    /** Sends {@code done} and completes the emitter. Does nothing if the client is gone. */
+    /**
+     * Sends {@code done} with the final reply, which replaces the streamed text on the client (links not backed by
+     * a tool result are taken out of it), and completes the emitter. Does nothing if the client is gone.
+     */
     public void done(ChatResponse response) {
         List<ToolCallStatus> toolCalls = response.toolCalls().stream()
                 .map(call -> new ToolCallStatus(call.name(), call.success()))
                 .toList();
-        sendQuietly(EVENT_DONE, new DoneEvent(toolCalls));
+        sendQuietly(EVENT_DONE, new DoneEvent(response.reply(), toolCalls));
         complete();
     }
 
@@ -110,7 +113,7 @@ public class SseChatTurnListener implements ChatTurnListener {
     record DeltaEvent(String text) {
     }
 
-    record DoneEvent(List<ToolCallStatus> toolCalls) {
+    record DoneEvent(String reply, List<ToolCallStatus> toolCalls) {
     }
 
     record ToolCallStatus(String name, boolean success) {

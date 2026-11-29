@@ -18,9 +18,13 @@ import com.jobbeacon.dto.response.ResponseGeneral;
 import com.jobbeacon.exception.ChatException;
 import com.jobbeacon.exception.GeminiEmptyResponseException;
 import com.jobbeacon.llm.ChatHistoryCompactor;
+import com.jobbeacon.llm.ChatQuota;
+import com.jobbeacon.llm.ChatReplyGrounding;
 import com.jobbeacon.llm.ChatSessionLock;
 import com.jobbeacon.llm.ChatSessionStore;
 import com.jobbeacon.llm.ChatStreamAggregator;
+import com.jobbeacon.llm.ChatTurnLog;
+import com.jobbeacon.llm.ChatTurnRecorder;
 import com.jobbeacon.llm.ChatTurnListener;
 import com.jobbeacon.llm.ChatTurnListener.ChatTurnCancelledException;
 import com.jobbeacon.llm.ChatbotPrompt;
@@ -42,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -71,6 +76,8 @@ public class ChatbotServiceImpl implements ChatbotService {
     private final ChatSessionStore sessionStore;
     private final ChatSessionLock sessionLock;
     private final ChatHistoryCompactor compactor;
+    private final ChatTurnRecorder turnRecorder;
+    private final ChatQuota quota;
     private final ChatStreamExecutor streamExecutor;
     private final ObjectMapper objectMapper;
     private final MessageSource messageSource;
@@ -83,6 +90,8 @@ public class ChatbotServiceImpl implements ChatbotService {
             ChatSessionStore sessionStore,
             ChatSessionLock sessionLock,
             ChatHistoryCompactor compactor,
+            ChatTurnRecorder turnRecorder,
+            ChatQuota quota,
             ChatStreamExecutor streamExecutor,
             ObjectMapper objectMapper,
             MessageSource messageSource,
@@ -94,6 +103,8 @@ public class ChatbotServiceImpl implements ChatbotService {
         this.sessionStore = sessionStore;
         this.sessionLock = sessionLock;
         this.compactor = compactor;
+        this.turnRecorder = turnRecorder;
+        this.quota = quota;
         this.streamExecutor = streamExecutor;
         this.objectMapper = objectMapper;
         this.messageSource = messageSource;
@@ -103,14 +114,11 @@ public class ChatbotServiceImpl implements ChatbotService {
 
     @Override
     public ResponseGeneral<ChatResponse> chat(UUID userId, ChatRequest request) {
-        StringBuilder collected = new StringBuilder();
+        consumeQuota(userId);
+        // The reply is returned whole, after grounding, so the streamed text is not needed.
         ChatResponse result = runTurn(userId, request.message(), new ChatTurnListener() {
-            @Override
-            public void onDelta(String text) {
-                collected.append(text);
-            }
         });
-        return ResponseGeneral.ofSuccess("success", new ChatResponse(collected.toString().trim(), result.toolCalls()));
+        return ResponseGeneral.ofSuccess("success", result);
     }
 
     @Override
@@ -142,6 +150,7 @@ public class ChatbotServiceImpl implements ChatbotService {
 
     @Override
     public SseEmitter stream(UUID userId, String message, Locale locale) {
+        consumeQuota(userId);
         String errorMessage = messageSource.getMessage(ChatException.UNAVAILABLE, null, ChatException.UNAVAILABLE,
                 locale);
         SseEmitter emitter = new SseEmitter(sseTimeout.toMillis());
@@ -167,6 +176,17 @@ public class ChatbotServiceImpl implements ChatbotService {
                     userId, exception.getClass().getSimpleName(), exception);
             listener.error(errorMessage);
         }
+    }
+
+    /** Rejects the message, before any Gemini call, when the user has used today's messages. */
+    private void consumeQuota(UUID userId) {
+        if (quota.tryConsume(userId)) {
+            return;
+        }
+        log.info("(consumeQuota) Chat daily limit reached: userId={}", userId);
+        turnRecorder.record(new ChatTurnLog(UUID.randomUUID(), userId, Instant.now(), null, Outcome.LIMITED.label,
+                0, 0, 0, 0, 0, List.of()));
+        throw ChatException.dailyLimit();
     }
 
     @Override
@@ -220,12 +240,14 @@ public class ChatbotServiceImpl implements ChatbotService {
                 turn.tools.add(name);
                 Map<String, Object> result = toolRegistry.run(new ToolContext(turn.userId), name, args);
                 toolCalls.add(new ChatResponse.ToolCall(name, args, !result.containsKey("error")));
+                turn.toolLogs.add(toolCallLog(name, args, result));
                 results.add(Part.fromFunctionResponse(name, result));
             }
             contents.add(Content.builder().role("user").parts(results).build());
         }
 
         checkCancelled(turn);
+        String reply = ground(turn, contents, turnStartIndex);
         List<Content> compacted = compactor.compact(contents, turnStartIndex);
         OptionalInt saved;
         try {
@@ -240,7 +262,47 @@ public class ChatbotServiceImpl implements ChatbotService {
             log.info("(runLocked) Chat session was cleared during the turn, history not saved: userId={}",
                     turn.userId);
         }
-        return new ChatResponse(turn.reply.toString().trim(), toolCalls);
+        return new ChatResponse(reply, toolCalls);
+    }
+
+    /**
+     * Takes out of the turn's model text every link {@link ChatReplyGrounding} does not allow, in the stored
+     * history too, and returns the grounded reply. The text already streamed is replaced on the client by the
+     * reply of the {@code done} event.
+     */
+    private String ground(Turn turn, List<Content> contents, int turnStartIndex) {
+        Set<String> knownIds = ChatReplyGrounding.knownIds(contents);
+        ChatReplyGrounding.Result reply = ChatReplyGrounding.ground(turn.reply.toString().trim(), knownIds);
+        if (!reply.changed()) {
+            return reply.text();
+        }
+        turn.ungroundedLinks = reply.removedLinks();
+        log.warn("(ground) Removed links not backed by tool results: userId={}, links={}",
+                turn.userId, reply.removedLinks());
+        for (int i = Math.max(0, turnStartIndex); i < contents.size(); i++) {
+            Content content = contents.get(i);
+            if ("model".equals(content.role().orElse(null))) {
+                contents.set(i, groundContent(content, knownIds));
+            }
+        }
+        return reply.text();
+    }
+
+    private static Content groundContent(Content content, Set<String> knownIds) {
+        List<Part> parts = content.parts().orElse(List.of());
+        List<Part> grounded = new ArrayList<>(parts.size());
+        boolean changed = false;
+        for (Part part : parts) {
+            String text = part.text().orElse(null);
+            if (text == null || part.thought().orElse(false)) {
+                grounded.add(part);
+                continue;
+            }
+            ChatReplyGrounding.Result result = ChatReplyGrounding.ground(text, knownIds);
+            changed |= result.changed();
+            grounded.add(result.changed() ? part.toBuilder().text(result.text()).build() : part);
+        }
+        return changed ? content.toBuilder().parts(grounded).build() : content;
     }
 
     private String readGeneration(Turn turn) {
@@ -291,6 +353,7 @@ public class ChatbotServiceImpl implements ChatbotService {
                     checkCancelled(turn);
                 }
                 turn.addUsage(aggregator.usageMetadata());
+                aggregator.modelVersion().ifPresent(model -> turn.model = model);
                 return aggregator;
             } catch (ChatTurnCancelledException exception) {
                 throw exception;
@@ -375,15 +438,31 @@ public class ChatbotServiceImpl implements ChatbotService {
     }
 
     private void logMetrics(Turn turn) {
-        log.info("(runTurn) Chat turn metrics: userId={}, outcome={}, rounds={}, tools={}, promptTokens={}, "
-                        + "outputTokens={}, historyTokensEst={}, latencyMs={}",
-                turn.userId, turn.outcome.label, turn.rounds, turn.tools, turn.promptTokens, turn.outputTokens,
-                turn.historyTokensEst, Duration.ofNanos(System.nanoTime() - turn.startNanos).toMillis());
+        long latencyMs = Duration.ofNanos(System.nanoTime() - turn.startNanos).toMillis();
+        log.info("(runTurn) Chat turn metrics: userId={}, outcome={}, model={}, rounds={}, tools={}, "
+                        + "promptTokens={}, outputTokens={}, historyTokensEst={}, ungroundedLinks={}, latencyMs={}",
+                turn.userId, turn.outcome.label, turn.model, turn.rounds, turn.tools, turn.promptTokens,
+                turn.outputTokens, turn.historyTokensEst, turn.ungroundedLinks, latencyMs);
+        turnRecorder.record(new ChatTurnLog(UUID.randomUUID(), turn.userId, turn.startedAt, turn.model,
+                turn.outcome.label, turn.rounds, turn.promptTokens, turn.outputTokens, latencyMs,
+                turn.ungroundedLinks, turn.toolLogs));
+    }
+
+    /** What is stored of one tool call: the arguments, and for search_jobs how many jobs matched. */
+    private static ChatTurnLog.ToolCallLog toolCallLog(String name, Map<String, Object> args,
+                                                       Map<String, Object> result) {
+        Object error = result.get("error");
+        Integer resultCount = null;
+        if (result.get("result") instanceof Map<?, ?> body && body.get("total") instanceof Number total) {
+            resultCount = (int) Math.min(Integer.MAX_VALUE, total.longValue());
+        }
+        return new ChatTurnLog.ToolCallLog(name, args, error == null, resultCount,
+                error == null ? null : error.toString());
     }
 
     private enum Outcome {
         OK("ok"), FALLBACK("fallback"), ERROR("error"), CANCELLED("cancelled"), BUSY("busy"),
-        DISCARDED("discarded");
+        DISCARDED("discarded"), LIMITED("limited");
 
         private final String label;
 
@@ -398,6 +477,10 @@ public class ChatbotServiceImpl implements ChatbotService {
         private final UUID userId;
         private final ChatTurnListener listener;
         private final long startNanos = System.nanoTime();
+        private final Instant startedAt = Instant.now();
+        private final List<ChatTurnLog.ToolCallLog> toolLogs = new ArrayList<>();
+        private String model;
+        private int ungroundedLinks;
         private final StringBuilder reply = new StringBuilder();
         private final List<String> tools = new ArrayList<>();
         private boolean roundHasText;
