@@ -10,8 +10,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@EnableConfigurationProperties({GeocodeProperties.class, ElasticsearchProperties.class, MarketProperties.class,
-    AssistantProperties.class})
+@EnableConfigurationProperties({GeocodeProperties.class, ElasticsearchProperties.class, MarketProperties.class, JobDedupProperties.class, AssistantProperties.class})
 public class ServiceConfiguration {
 
   @Bean
