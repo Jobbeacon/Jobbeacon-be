@@ -10,7 +10,9 @@ public record CvProfileSkillResponse(
     String name,
     BigDecimal confidence,
     Integer experienceMonths,
-    LocalDate lastUsedAt
+    LocalDate lastUsedAt,
+    /** Added by the user rather than extracted from the CV: kept when a new CV is uploaded. */
+    boolean manual
 ) {
 
   public static CvProfileSkillResponse from(CvProfileService.SkillEntry entry) {
@@ -19,7 +21,8 @@ public record CvProfileSkillResponse(
         entry.skillName(),
         entry.confidence(),
         entry.experienceMonths(),
-        entry.lastUsedAt()
+        entry.lastUsedAt(),
+        entry.manual()
     );
   }
 }

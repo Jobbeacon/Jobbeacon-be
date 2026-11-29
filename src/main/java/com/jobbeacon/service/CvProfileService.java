@@ -1,5 +1,6 @@
 package com.jobbeacon.service;
 
+import com.jobbeacon.cv.ManualCvProfile;
 import com.jobbeacon.dto.cv.CvParsedPayload;
 import com.jobbeacon.entity.CvProfile;
 import java.math.BigDecimal;
@@ -14,7 +15,8 @@ import java.util.UUID;
 public interface CvProfileService {
 
   /**
-   * Upserts the user's profile from a successfully parsed CV and replaces all its skill mappings,
+   * Upserts the user's profile from a successfully parsed CV and replaces the skills the previous
+   * upload brought in; skills the user added are kept (taking the CV's details when it lists them),
    * in its own transaction (last write wins). A concurrent first insert for the same user that hits
    * {@code uq_cv_profile_user} is retried once. Publishes {@code CvProfilePublishedEvent}.
    *
@@ -43,21 +45,31 @@ public interface CvProfileService {
   /**
    * Removes one skill from the user's profile. {@code cv_profile_not_found} if there is no profile,
    * {@code cv_profile_skill_not_found} if the skill is not mapped to it. A new CV extraction replaces
-   * all mappings, so a removed skill can come back.
+   * the skills it lists, so a removed skill can come back.
    */
   void deleteSkill(UUID userId, UUID skillId);
 
   /**
    * Adds an existing skill picked by the user to their profile (D-011), creating an empty profile
    * (only {@code user_id}) if there is none yet. Runs in its own transaction and retries once on a
-   * concurrent insert. The new mapping has no confidence/experience/evidence. A new CV extraction
-   * replaces all mappings, including manual ones.
+   * concurrent insert. The new mapping has no confidence/experience/evidence, is marked manual and
+   * is kept when a new CV is uploaded.
    *
    * @return the profile's skills after adding
    * @throws com.jobbeacon.exception.base.NotFoundException {@code skill_not_found}
    * @throws com.jobbeacon.exception.base.ConflictException {@code cv_profile_skill_exists}
    */
   CvProfileSkills addSkill(UUID userId, UUID skillId);
+
+  /**
+   * Saves the title, summary, total experience, experiences and educations the user typed, creating
+   * the profile if there is none. Replaces those fields entirely (the form sends them all); skills
+   * are untouched. A total left out is computed from the experiences.
+   *
+   * @throws com.jobbeacon.exception.base.BadRequestException {@code cv_profile_invalid_date} or
+   *     {@code cv_profile_end_before_start}
+   */
+  CvProfileView updateProfile(UUID userId, ManualCvProfile.Input input);
 
   record CvProfileView(CvProfile profile, List<SkillEntry> skills) {
   }
@@ -72,7 +84,8 @@ public interface CvProfileService {
       BigDecimal confidence,
       Integer experienceMonths,
       LocalDate lastUsedAt,
-      String evidenceText
+      String evidenceText,
+      boolean manual
   ) {
   }
 }
