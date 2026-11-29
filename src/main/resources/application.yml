@@ -138,6 +138,13 @@ app:
     usd-vnd-rate: ${MARKET_USD_VND_RATE:25000}
     # Below this many salaried jobs a group shows no salary figures, only its job count.
     min-salary-sample: ${MARKET_MIN_SALARY_SAMPLE:5}
+  # Job assistant (/api/v1/me/jobs/{id}/...): CV match, interview questions, CV review.
+  assistant:
+    # A CV skill this close (cosine) to a required one counts half: SQL vs Database is 0.83, unrelated pairs ~0.7.
+    related-skill-min-similarity: ${ASSISTANT_RELATED_SKILL_MIN_SIMILARITY:0.75}
+    # Gemini generations per user per day; cached answers don't count.
+    daily-limit: ${ASSISTANT_DAILY_LIMIT:20}
+    cache-ttl: ${ASSISTANT_CACHE_TTL:PT24H}
   search:
     backfill-on-startup: ${SEARCH_BACKFILL_ON_STARTUP:false}
   user-contact:

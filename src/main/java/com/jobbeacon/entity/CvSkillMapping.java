@@ -57,6 +57,14 @@ public class CvSkillMapping {
     @Column(name = "evidence_text", length = Length.LONG32)
     private String evidenceText;
 
+    /** {@link #SOURCE_CV} rows are replaced by the next CV upload; {@link #SOURCE_MANUAL} rows are kept. */
+    @Column(name = "source", nullable = false, length = 10)
+    @Builder.Default
+    private String source = SOURCE_CV;
+
+    public static final String SOURCE_CV = "cv";
+    public static final String SOURCE_MANUAL = "manual";
+
     @Getter
     @Setter
     @NoArgsConstructor

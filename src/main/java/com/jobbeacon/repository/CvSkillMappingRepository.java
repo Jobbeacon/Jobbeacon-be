@@ -22,6 +22,11 @@ public interface CvSkillMappingRepository extends JpaRepository<CvSkillMapping, 
     int deleteByCvProfileId(@Param("cvProfileId") UUID cvProfileId);
 
     @Transactional
+    /** Removes the skills a previous CV upload brought in, keeping the ones the user added. */
+    @Modifying(flushAutomatically = true)
+    @Query("delete from CvSkillMapping m where m.id.cvProfileId = :cvProfileId and m.source = :source")
+    int deleteByCvProfileIdAndSource(@Param("cvProfileId") UUID cvProfileId, @Param("source") String source);
+
     @Modifying(flushAutomatically = true)
     @Query("delete from CvSkillMapping m where m.id.cvProfileId = :cvProfileId and m.id.skillId = :skillId")
     int deleteByCvProfileIdAndSkillId(@Param("cvProfileId") UUID cvProfileId, @Param("skillId") UUID skillId);

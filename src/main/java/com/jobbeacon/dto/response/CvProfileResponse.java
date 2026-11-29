@@ -8,8 +8,9 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * {@code hasCv} ({@code has_cv}) is false for an empty profile created by adding a skill manually
- * (D-011); its CV fields are then null and experiences/educations empty.
+ * {@code hasCv} ({@code has_cv}) is true once the profile has CV content, uploaded or typed in by the user; it is
+ * false for an empty profile created by adding a skill manually (D-011). {@code parsedAt} tells whether a CV file
+ * was ever uploaded.
  */
 public record CvProfileResponse(
     UUID id,
@@ -29,7 +30,7 @@ public record CvProfileResponse(
     List<CvProfileService.SkillEntry> skills = view.skills() == null ? List.of() : view.skills();
     return new CvProfileResponse(
         profile.getId(),
-        profile.getParsedAt() != null,
+        hasContent(profile),
         profile.getCurrentTitle(),
         profile.getSummary(),
         profile.getTotalMonthsExperience(),
@@ -39,5 +40,13 @@ public record CvProfileResponse(
         profile.getUpdatedAt(),
         skills.stream().map(CvProfileSkillResponse::from).toList()
     );
+  }
+
+  private static boolean hasContent(CvProfile profile) {
+    return profile.getParsedAt() != null
+        || (profile.getCurrentTitle() != null && !profile.getCurrentTitle().isBlank())
+        || (profile.getSummary() != null && !profile.getSummary().isBlank())
+        || (profile.getExperiences() != null && !profile.getExperiences().isEmpty())
+        || (profile.getEducations() != null && !profile.getEducations().isEmpty());
   }
 }

@@ -1,5 +1,6 @@
 package com.jobbeacon.service.impl;
 
+import com.jobbeacon.cv.ManualCvProfile;
 import com.jobbeacon.dto.cv.CvParsedPayload;
 import com.jobbeacon.entity.CvProfile;
 import com.jobbeacon.entity.CvSkillMapping;
@@ -17,6 +18,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -48,6 +50,8 @@ public class CvProfileServiceImpl implements CvProfileService {
   static final String SKILL_NOT_FOUND = "skill_not_found";
   static final int EVIDENCE_MAX_LENGTH = 500;
   static final int SAVE_ATTEMPTS = 2;
+  /** "Current" jobs run until this month in Vietnam, as for uploaded CVs. */
+  private static final ZoneId CV_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
   private final CvProfileRepository cvProfileRepository;
   private final CvSkillMappingRepository cvSkillMappingRepository;
@@ -177,6 +181,43 @@ public class CvProfileServiceImpl implements CvProfileService {
     }
   }
 
+  /** Not {@code @Transactional}: same retry pattern as {@link #saveParsed} for a concurrent first insert. */
+  @Override
+  public CvProfileView updateProfile(UUID userId, ManualCvProfile.Input input) {
+    log.info("(updateProfile) userId: {}", userId);
+    ManualCvProfile.Normalized update = ManualCvProfile.normalize(input, YearMonth.now(clock.withZone(CV_ZONE)));
+    for (int attempt = 1; ; attempt++) {
+      try {
+        return transactionTemplate.execute(status -> applyManual(userId, update));
+      } catch (DataIntegrityViolationException e) {
+        if (attempt >= SAVE_ATTEMPTS) {
+          throw e;
+        }
+        log.warn("(updateProfile) userId: {}, status: conflict_retry, attempt: {}", userId, attempt);
+      }
+    }
+  }
+
+  /**
+   * Overwrites the profile's text fields with what the user typed. Skills are left alone (they have
+   * their own endpoints), and so are parsedAt/uploadedAt, which still tell whether a CV was uploaded.
+   */
+  private CvProfileView applyManual(UUID userId, ManualCvProfile.Normalized update) {
+    CvProfile profile = cvProfileRepository.findByUserId(userId).orElseGet(() -> emptyProfile(userId));
+    profile.setCurrentTitle(update.currentTitle());
+    profile.setSummary(update.summary());
+    profile.setTotalMonthsExperience(update.totalMonthsExperience());
+    profile.setExperiences(new ArrayList<>(update.experiences()));
+    profile.setEducations(new ArrayList<>(update.educations()));
+    CvProfile saved = cvProfileRepository.saveAndFlush(profile);
+    graphSyncOutboxService.candidateChanged(userId);
+    semanticEmbeddingRepository.markCandidateChanged(userId);
+    eventPublisher.publishEvent(new CvProfilePublishedEvent(userId, saved.getId()));
+    log.info("(updateProfile) saved, userId: {}, profileId: {}, experiences: {}, educations: {}", userId,
+        saved.getId(), update.experiences().size(), update.educations().size());
+    return new CvProfileView(saved, loadSkills(saved.getId()));
+  }
+
   private CvProfileSkills insertSkill(UUID userId, UUID skillId) {
     Skill skill = skillRepository.findById(skillId)
         .orElseThrow(() -> new NotFoundException(SKILL_NOT_FOUND));
@@ -190,7 +231,9 @@ public class CvProfileServiceImpl implements CvProfileService {
     mapping.setId(id);
     mapping.setCvProfile(profile);
     mapping.setSkill(skill);
+    mapping.setSource(CvSkillMapping.SOURCE_MANUAL);
     cvSkillMappingRepository.saveAndFlush(mapping);
+    graphSyncOutboxService.candidateChanged(userId);
     semanticEmbeddingRepository.markCandidateChanged(userId);
     log.info("(addSkill) added, userId: {}, profileId: {}, skillId: {}", userId, profile.getId(), skillId);
     return new CvProfileSkills(profile.getId(), loadSkills(profile.getId()));
@@ -227,18 +270,33 @@ public class CvProfileServiceImpl implements CvProfileService {
     CvProfile saved = cvProfileRepository.saveAndFlush(profile);
 
     // Bulk delete first: old mappings must not be loaded into the persistence context before
-    // re-inserting rows with the same keys.
-    cvSkillMappingRepository.deleteByCvProfileId(saved.getId());
-    List<CvSkillMapping> mappings = buildMappings(saved, payload.skills());
+    // re-inserting rows with the same keys. Only the previous upload's skills go; the ones the user
+    // added stay, and take the new CV's details when it lists them too.
+    cvSkillMappingRepository.deleteByCvProfileIdAndSource(saved.getId(), CvSkillMapping.SOURCE_CV);
+    Map<UUID, CvSkillMapping> manual = cvSkillMappingRepository.findByIdCvProfileId(saved.getId()).stream()
+        .collect(Collectors.toMap(m -> m.getId().getSkillId(), Function.identity(), (a, b) -> a));
+    List<CvSkillMapping> mappings = new ArrayList<>();
+    for (CvSkillMapping extracted : buildMappings(saved, payload.skills())) {
+      CvSkillMapping kept = manual.get(extracted.getId().getSkillId());
+      if (kept == null) {
+        mappings.add(extracted);
+      } else {
+        kept.setConfidence(extracted.getConfidence());
+        kept.setExperienceMonths(extracted.getExperienceMonths());
+        kept.setLastUsedAt(extracted.getLastUsedAt());
+        kept.setEvidenceText(extracted.getEvidenceText());
+        mappings.add(kept);
+      }
+    }
     cvSkillMappingRepository.saveAllAndFlush(mappings);
     graphSyncOutboxService.candidateChanged(userId);
     semanticEmbeddingRepository.markCandidateChanged(userId);
 
     // Delivered to @TransactionalEventListener(AFTER_COMMIT) listeners only once the transaction commits.
     eventPublisher.publishEvent(new CvProfilePublishedEvent(userId, saved.getId()));
-    log.info("(saveParsed) saved, userId: {}, profileId: {}, skills: {}", userId, saved.getId(),
-        mappings.size());
-    return new CvProfileView(saved, mappings.stream().map(CvProfileServiceImpl::toEntry).toList());
+    log.info("(saveParsed) saved, userId: {}, profileId: {}, skills from CV: {}, manual kept: {}", userId,
+        saved.getId(), mappings.size(), manual.size());
+    return new CvProfileView(saved, loadSkills(saved.getId()));
   }
 
   private static void applyPayload(CvProfile profile, UUID userId, CvParsedPayload payload,
@@ -303,7 +361,8 @@ public class CvProfileServiceImpl implements CvProfileService {
         mapping.getConfidence(),
         mapping.getExperienceMonths(),
         mapping.getLastUsedAt(),
-        mapping.getEvidenceText()
+        mapping.getEvidenceText(),
+        CvSkillMapping.SOURCE_MANUAL.equals(mapping.getSource())
     );
   }
 
