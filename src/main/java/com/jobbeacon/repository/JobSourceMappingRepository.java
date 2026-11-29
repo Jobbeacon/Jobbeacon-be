@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,4 +30,14 @@ public interface JobSourceMappingRepository extends JpaRepository<JobSourceMappi
 
     @Query("select m from JobSourceMapping m join fetch m.job where m.source.id = :sourceId and m.sourceJobKey = :key")
     Optional<JobSourceMapping> findBySourceJobKey(@Param("sourceId") UUID sourceId, @Param("key") String key);
+
+    @Query(
+        """
+            select m from JobSourceMapping m
+            where m.confirmedRemovedAt is null
+              and m.nextRecrawlAt is not null
+              and m.nextRecrawlAt <= :today
+        """
+    )
+    List<JobSourceMapping> findDueForRecrawl(@Param("today") LocalDate today);
 }

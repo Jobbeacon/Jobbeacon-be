@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobbeacon.configuration.JobDedupProperties;
 import com.jobbeacon.dto.message.JobPostingMessage;
 import com.jobbeacon.graph.GraphSyncOutboxService;
+import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobElasticsearchRepository;
 import com.jobbeacon.repository.SemanticEmbeddingRepository;
 import com.jobbeacon.search.JobSearchOutboxService;
@@ -56,7 +57,7 @@ import org.testcontainers.utility.DockerImageName;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Import({JobServiceImpl.class, JobDeduplicationServiceImpl.class, JobSearchOutboxService.class, GraphSyncOutboxService.class,
-    SemanticEmbeddingRepository.class})
+    SemanticEmbeddingRepository.class, BackoffEngine.class})
 @EnableConfigurationProperties(JobDedupProperties.class)
 // Each message commits on its own, as it does behind the RabbitMQ listener.
 @Transactional(propagation = Propagation.NOT_SUPPORTED)

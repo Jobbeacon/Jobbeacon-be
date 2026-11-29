@@ -75,6 +75,17 @@ app:
       queue: job-posting.parsed
     events:
       exchange: ${EVENTS_EXCHANGE:jobbeacon.events}
+    recrawl-request:
+      exchange: ${RECRAWL_REQUEST_EXCHANGE:recrawl-request}
+      queue: ${RECRAWL_REQUEST_QUEUE:recrawl-request.queue}
+      routing-key: ${RECRAWL_REQUEST_ROUTING_KEY:recrawl-request}
+    job-removed:
+      queue: ${JOB_REMOVED_QUEUE:job-removed.queue}
+  recrawl:
+    # Nightly batch that asks the crawler to re-fetch every posting on file that is due; needs the recrawl exchange
+    # and the crawler's RecrawlRequestListener deployed together with it. See com.jobbeacon.recrawl.RecrawlScheduler.
+    enabled: ${RECRAWL_ENABLED:false}
+    cron: ${RECRAWL_CRON:0 0 0 * * *}
   admin:
     # Emails promoted to ADMIN when they sign in (comma separated). Used to bootstrap the first admin.
     emails: ${APP_ADMIN_EMAILS:}
