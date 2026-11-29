@@ -1,6 +1,7 @@
 package com.jobbeacon.controller;
 
 import com.jobbeacon.dto.request.AddCvSkillRequest;
+import com.jobbeacon.dto.request.UpdateCvProfileRequest;
 import com.jobbeacon.dto.response.CvProfileResponse;
 import com.jobbeacon.dto.response.CvProfileSkillsResponse;
 import com.jobbeacon.dto.response.ResponseGeneral;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -50,6 +52,16 @@ public class CvProfileController {
   public ResponseGeneral<CvProfileResponse> getProfile(@RequestHeader(GatewayHeaders.USER_ID) String uid) {
     return ResponseGeneral.ofSuccess("success",
         CvProfileResponse.from(cvProfileService.getProfile(userService.getUserId(uid))));
+  }
+
+  /** Saves a profile typed in by the user, or the user's corrections to an extracted one. */
+  @PutMapping
+  public ResponseGeneral<CvProfileResponse> updateProfile(
+      @RequestHeader(GatewayHeaders.USER_ID) String uid,
+      @Valid @RequestBody UpdateCvProfileRequest request
+  ) {
+    return ResponseGeneral.ofSuccess("success",
+        CvProfileResponse.from(cvProfileService.updateProfile(userService.getUserId(uid), request.toInput())));
   }
 
   @DeleteMapping
