@@ -106,6 +106,13 @@ app:
       max-retries: ${CHAT_RETRY_MAX_RETRIES:1}
       initial-delay-ms: ${CHAT_RETRY_INITIAL_DELAY_MS:500}
       multiplier: ${CHAT_RETRY_MULTIPLIER:2.0}
+    # Messages per user per day (Vietnam time); 0 = no limit.
+    daily-limit: ${CHAT_DAILY_LIMIT:100}
+    # One row per turn in chat_turn_log for admin statistics; no message text is stored.
+    log:
+      enabled: ${CHAT_LOG_ENABLED:true}
+      retention: ${CHAT_LOG_RETENTION:180d}
+      max-pending: ${CHAT_LOG_MAX_PENDING:200}
     search:
       default-size: ${CHAT_SEARCH_DEFAULT_SIZE:6}
       max-size: ${CHAT_SEARCH_MAX_SIZE:10}

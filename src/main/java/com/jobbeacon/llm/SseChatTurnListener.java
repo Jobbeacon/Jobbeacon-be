@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Sends the progress of one chat turn as SSE events ({@code tool_call}, {@code delta}, {@code done},
+ * Sends the progress of one chat turn as SSE events ({@code tool_call}, {@code delta}, {@code jobs}, {@code done},
  * {@code error}). Events are sent only from the worker thread running the turn. The emitter callbacks
  * (completion, timeout, error) only raise the cancel flag. A failed send raises the flag and ends the turn
  * with {@link ChatTurnCancelledException}.
@@ -20,6 +20,7 @@ public class SseChatTurnListener implements ChatTurnListener {
 
     private static final String EVENT_TOOL_CALL = "tool_call";
     private static final String EVENT_DELTA = "delta";
+    private static final String EVENT_JOBS = "jobs";
     private static final String EVENT_DONE = "done";
     private static final String EVENT_ERROR = "error";
 
@@ -46,6 +47,11 @@ public class SseChatTurnListener implements ChatTurnListener {
     }
 
     @Override
+    public void onJobs(List<Map<String, Object>> jobs) {
+        send(EVENT_JOBS, new JobsEvent(jobs));
+    }
+
+    @Override
     public boolean isCancelled() {
         return cancelled.get();
     }
@@ -54,12 +60,15 @@ public class SseChatTurnListener implements ChatTurnListener {
         cancelled.set(true);
     }
 
-    /** Sends {@code done} and completes the emitter. Does nothing if the client is gone. */
+    /**
+     * Sends {@code done} with the final reply, which replaces the streamed text on the client (links not backed by
+     * a tool result are taken out of it), and completes the emitter. Does nothing if the client is gone.
+     */
     public void done(ChatResponse response) {
         List<ToolCallStatus> toolCalls = response.toolCalls().stream()
                 .map(call -> new ToolCallStatus(call.name(), call.success()))
                 .toList();
-        sendQuietly(EVENT_DONE, new DoneEvent(toolCalls));
+        sendQuietly(EVENT_DONE, new DoneEvent(response.reply(), toolCalls));
         complete();
     }
 
@@ -110,7 +119,10 @@ public class SseChatTurnListener implements ChatTurnListener {
     record DeltaEvent(String text) {
     }
 
-    record DoneEvent(List<ToolCallStatus> toolCalls) {
+    record JobsEvent(List<Map<String, Object>> jobs) {
+    }
+
+    record DoneEvent(String reply, List<ToolCallStatus> toolCalls) {
     }
 
     record ToolCallStatus(String name, boolean success) {

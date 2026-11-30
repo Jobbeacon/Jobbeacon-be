@@ -36,6 +36,10 @@ Toàn bộ cấu hình mặc định nằm ở [`src/main/resources/application.
 | `SEMANTIC_MATCHING_ENABLED` | `true` | Embed CV/vị trí mong muốn và job ở nền để gợi ý việc làm theo nghĩa; tắt thì gợi ý chỉ dựa trên graph và từ trong chức danh |
 | `SEMANTIC_MATCHING_INTERVAL` | `PT30S` | Thời gian nghỉ giữa hai lượt chạy nền |
 | `SEMANTIC_MATCHING_BATCH_SIZE` | `50` | Số CV và số job embed mỗi lượt (mỗi loại) |
+| `CHAT_DAILY_LIMIT` | `100` | Số tin nhắn chatbot mỗi user mỗi ngày (giờ Việt Nam), đếm trong Redis; vượt thì trả 429 `chat_daily_limit` trước khi gọi Gemini. `0` = không giới hạn |
+| `CHAT_LOG_ENABLED` | `true` | Ghi mỗi lượt chatbot vào `chat_turn_log`/`chat_tool_call_log` để admin thống kê (`GET /api/v1/admin/chat-stats`). Chỉ lưu tool, tham số, outcome, model, token, độ trễ; không lưu nội dung tin nhắn |
+| `CHAT_LOG_RETENTION` | `180d` | Log cũ hơn thời gian này bị xoá lúc 03:30 hằng đêm; `0d` để giữ mãi |
+| `CHAT_LOG_MAX_PENDING` | `200` | Số bản ghi tối đa chờ ghi DB; vượt quá thì bỏ bớt, chat không bị chậm |
 | `PORT` | `8080` | Cổng HTTP server |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` | Discovery server (`../Jobbeacon-discovery`); BE đăng ký với tên `jobbeacon-be`, recommendation gọi BE qua tên này |
 | `EUREKA_ENABLED` | `true` | Tắt để chạy BE không cần discovery |
@@ -113,3 +117,23 @@ mvn spring-boot:run
 ```
 
 `SEARCH_BACKFILL_ON_STARTUP=true` ghi một hàng outbox cho mỗi job hiện có. CDC kéo các hàng đó lên index `jobs`.
+
+## Đánh giá chatbot (JobBeacon Agent)
+
+Hai lớp kiểm tra:
+
+- **Harness offline** (`ChatbotServiceImplTest`, chạy trong `mvn test`): Gemini được giả lập theo từng vòng, kiểm tra vòng lặp agent (số vòng tool, thử lại, grounding link, giới hạn lượt, ghi log, thẻ job). Không tốn quota.
+- **Eval online** (`ChatAgentEval`, **không** chạy trong `mvn test` vì tốn quota): 20 kịch bản gửi tới Gemini thật với prompt và khai báo tool thật (enum tỉnh/thành, ngành đọc từ seed Liquibase); tool trả dữ liệu cố định (`ChatEvalFixtures`, có một tin chèn prompt injection). Mỗi kịch bản có tiêu chí chấm trong `ChatEvalScenarios` (đúng tool, đúng tham số, không bịa link, không bị injection, đúng ngôn ngữ...). Mỗi lần chạy tốn khoảng 30-70 request.
+
+```bash
+GEMINI_API_KEY=... CHAT_EVAL_MODEL=gemini-3.5-flash-lite mvn test -Dtest=ChatAgentEval
+```
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `CHAT_EVAL_MODEL` | `gemini-3.5-flash-lite` | Model chạy eval (một model, không xoay vòng) |
+| `CHAT_EVAL_ONLY` | *(rỗng)* | Chỉ chạy các kịch bản này, ví dụ `s01-salary,s19-injection` |
+| `CHAT_EVAL_MIN_PASS` | `0.7` | Tỉ lệ kịch bản đạt tối thiểu, thấp hơn thì test fail |
+| `CHAT_EVAL_PAUSE_MS` | `3000` | Nghỉ giữa các kịch bản để tránh 429 |
+
+Báo cáo Markdown (tổng hợp, theo nhóm, từng kịch bản, toàn bộ hội thoại) ghi ra `target/chat-eval/<model>-<thời điểm>.md`. Model không cho kết quả giống nhau mỗi lần, nên khi so sánh trước/sau một thay đổi hãy chạy vài lần và lấy trung bình.
