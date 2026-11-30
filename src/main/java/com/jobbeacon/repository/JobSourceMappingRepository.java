@@ -33,7 +33,7 @@ public interface JobSourceMappingRepository extends JpaRepository<JobSourceMappi
 
     @Query(
         """
-            select m from JobSourceMapping m
+            select m from JobSourceMapping m join fetch m.job
             where m.confirmedRemovedAt is null
               and m.nextRecrawlAt is not null
               and m.nextRecrawlAt <= :today

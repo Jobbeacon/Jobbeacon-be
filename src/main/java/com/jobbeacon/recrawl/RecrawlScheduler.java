@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -23,6 +24,11 @@ import java.util.List;
  * has come due, so {@code JobPostingListener} (an edit) or {@code JobRemovedListener} (gone from its source) hears
  * about it. Off unless {@code app.recrawl.enabled=true}: it needs the recrawl exchange and the crawler's
  * {@code RecrawlRequestListener} deployed together with it.
+ *
+ * <p>Sending the request also schedules the posting's next check right away, from its current (unchanged)
+ * {@code lastChangedAt}: the crawler stays silent when a recrawl finds nothing different (see
+ * {@code CrawlWorker.handleRecrawl}), so nothing else would ever move this date forward. If the recrawl does find a
+ * change, {@code JobServiceImpl} overwrites this with a tighter one once the update message arrives.
  */
 @Slf4j
 @Component
@@ -33,6 +39,7 @@ public class RecrawlScheduler {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final JobSourceMappingRepository jobSourceMappingRepository;
+    private final BackoffEngine backoffEngine;
     private final RabbitTemplate rabbitTemplate;
 
     @Value("${app.rabbitmq.recrawl-request.exchange}")
@@ -42,13 +49,16 @@ public class RecrawlScheduler {
     private String routingKey;
 
     @Scheduled(cron = "${app.recrawl.cron:0 0 0 * * *}", zone = "Asia/Ho_Chi_Minh")
-    @Transactional(readOnly = true)
+    @Transactional
     public void requestDueRecrawls() {
         LocalDate today = LocalDate.now(ZONE);
+        Instant now = Instant.now();
         List<JobSourceMapping> due = jobSourceMappingRepository.findDueForRecrawl(today);
         log.info("(requestDueRecrawls) {} posting(s) due for recrawl", due.size());
         for (JobSourceMapping mapping : due) {
             rabbitTemplate.convertAndSend(exchange, routingKey, new RecrawlRequestMessage(mapping.getJobUrl()));
+            mapping.setNextRecrawlAt(
+                    backoffEngine.nextRecrawlDate(mapping.getJob().getExpiredDate(), mapping.getLastChangedAt(), now));
         }
     }
 
