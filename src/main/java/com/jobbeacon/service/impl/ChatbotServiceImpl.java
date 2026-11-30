@@ -241,6 +241,11 @@ public class ChatbotServiceImpl implements ChatbotService {
                 Map<String, Object> result = toolRegistry.run(new ToolContext(turn.userId), name, args);
                 toolCalls.add(new ChatResponse.ToolCall(name, args, !result.containsKey("error")));
                 turn.toolLogs.add(toolCallLog(name, args, result));
+                List<Map<String, Object>> cards = toolRegistry.jobCards(name, result);
+                if (!cards.isEmpty()) {
+                    turn.jobs = cards;
+                    turn.listener.onJobs(cards);
+                }
                 results.add(Part.fromFunctionResponse(name, result));
             }
             contents.add(Content.builder().role("user").parts(results).build());
@@ -262,7 +267,7 @@ public class ChatbotServiceImpl implements ChatbotService {
             log.info("(runLocked) Chat session was cleared during the turn, history not saved: userId={}",
                     turn.userId);
         }
-        return new ChatResponse(reply, toolCalls);
+        return new ChatResponse(reply, toolCalls, turn.jobs);
     }
 
     /**
@@ -481,6 +486,7 @@ public class ChatbotServiceImpl implements ChatbotService {
         private final List<ChatTurnLog.ToolCallLog> toolLogs = new ArrayList<>();
         private String model;
         private int ungroundedLinks;
+        private List<Map<String, Object>> jobs = List.of();
         private final StringBuilder reply = new StringBuilder();
         private final List<String> tools = new ArrayList<>();
         private boolean roundHasText;

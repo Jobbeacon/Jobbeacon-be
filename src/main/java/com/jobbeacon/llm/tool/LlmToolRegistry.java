@@ -74,6 +74,19 @@ public class LlmToolRegistry {
         return Map.of(RESULT_KEY, compacted == null ? LlmToolArgs.compactBySize(result) : compacted);
     }
 
+    /** Job cards of a {@link #run} result, empty for an error or a tool that shows none. */
+    public List<Map<String, Object>> jobCards(String name, Map<String, Object> response) {
+        LlmTool tool = tools.get(name);
+        if (tool == null || response == null || response.containsKey(ERROR_KEY)
+                || !(response.get(RESULT_KEY) instanceof Map<?, ?> map)) {
+            return List.of();
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result = (Map<String, Object>) map;
+        List<Map<String, Object>> cards = tool.jobCards(result);
+        return cards == null ? List.of() : cards;
+    }
+
     private Map<String, Object> error(String message) {
         return Map.of(ERROR_KEY, message == null ? "Unknown error" : message);
     }

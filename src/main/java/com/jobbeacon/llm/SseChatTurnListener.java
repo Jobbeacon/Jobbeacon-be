@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Sends the progress of one chat turn as SSE events ({@code tool_call}, {@code delta}, {@code done},
+ * Sends the progress of one chat turn as SSE events ({@code tool_call}, {@code delta}, {@code jobs}, {@code done},
  * {@code error}). Events are sent only from the worker thread running the turn. The emitter callbacks
  * (completion, timeout, error) only raise the cancel flag. A failed send raises the flag and ends the turn
  * with {@link ChatTurnCancelledException}.
@@ -20,6 +20,7 @@ public class SseChatTurnListener implements ChatTurnListener {
 
     private static final String EVENT_TOOL_CALL = "tool_call";
     private static final String EVENT_DELTA = "delta";
+    private static final String EVENT_JOBS = "jobs";
     private static final String EVENT_DONE = "done";
     private static final String EVENT_ERROR = "error";
 
@@ -43,6 +44,11 @@ public class SseChatTurnListener implements ChatTurnListener {
     @Override
     public void onDelta(String text) {
         send(EVENT_DELTA, new DeltaEvent(text));
+    }
+
+    @Override
+    public void onJobs(List<Map<String, Object>> jobs) {
+        send(EVENT_JOBS, new JobsEvent(jobs));
     }
 
     @Override
@@ -111,6 +117,9 @@ public class SseChatTurnListener implements ChatTurnListener {
     }
 
     record DeltaEvent(String text) {
+    }
+
+    record JobsEvent(List<Map<String, Object>> jobs) {
     }
 
     record DoneEvent(String reply, List<ToolCallStatus> toolCalls) {

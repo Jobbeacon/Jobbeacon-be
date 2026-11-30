@@ -1,5 +1,6 @@
 package com.jobbeacon.llm;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -22,6 +23,10 @@ public interface ChatTurnListener {
     }
 
     default void onDelta(String text) {
+    }
+
+    /** Jobs a tool found, to show as cards under the reply. */
+    default void onJobs(List<Map<String, Object>> jobs) {
     }
 
     default boolean isCancelled() {
