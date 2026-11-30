@@ -4,8 +4,7 @@ import com.jobbeacon.dto.message.JobPostingMessage;
 
 import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.JobDetailResponse;
-import com.jobbeacon.dto.response.JobSummaryResponse;
-import com.jobbeacon.dto.response.PageResponse;
+import com.jobbeacon.dto.response.JobSearchPageResponse;
 import com.jobbeacon.dto.response.ResponseGeneral;
 import com.jobbeacon.entity.Job;
 import com.jobbeacon.service.base.BaseService;
@@ -16,7 +15,7 @@ import java.util.UUID;
 public interface JobService {
     void processJobPostingMessage(JobPostingMessage message);
     boolean tryMergeDuplicate(JobPostingMessage message);
-    ResponseGeneral<PageResponse<JobSummaryResponse>> searchJobs(JobSearchRequest jobSearchRequest);
+    ResponseGeneral<JobSearchPageResponse> searchJobs(JobSearchRequest jobSearchRequest);
     ResponseGeneral<JobDetailResponse> getJobDetail(UUID jobId);
 
 }

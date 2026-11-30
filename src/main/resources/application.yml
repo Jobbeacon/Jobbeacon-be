@@ -147,6 +147,9 @@ app:
     cache-ttl: ${ASSISTANT_CACHE_TTL:PT24H}
   search:
     backfill-on-startup: ${SEARCH_BACKFILL_ON_STARTUP:false}
+    suggest:
+      # Search-box autocomplete answers (/api/v1/jobs/suggest) cached in Redis per accent-free query and size.
+      cache-ttl: ${SEARCH_SUGGEST_CACHE_TTL:PT10M}
   user-contact:
     # Resends user.upserted for every user at startup (UserContactBackfillRunner). Turn on once, then back off.
     backfill-on-startup: ${USER_CONTACT_BACKFILL_ON_STARTUP:false}

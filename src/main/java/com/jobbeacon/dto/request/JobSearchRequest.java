@@ -40,4 +40,7 @@ public class JobSearchRequest extends PageRequestDto {
 
     /** Domain nguồn, ví dụ itviec.com. */
     private String sources;
+
+    /** true thì chỉ tìm chính xác, không chạy tìm gần đúng khi không có kết quả. */
+    private Boolean exact;
 }

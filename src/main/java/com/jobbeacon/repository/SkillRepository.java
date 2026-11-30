@@ -6,6 +6,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -40,11 +42,29 @@ public interface SkillRepository extends BaseRepository<Skill> {
             """)
     List<SkillNameRow> findAllNameRowsOrderByIdAsc();
 
+    /**
+     * Number of jobs mapped to each skill that has at least one job. Runs outside any caller
+     * transaction ({@code NOT_SUPPORTED}) so a failure here cannot mark that transaction rollback-only.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED, readOnly = true)
+    @Query(value = """
+            select m.skill_id as "skillId", count(m.job_id) as "jobCount"
+            from job_skill_mapping m
+            group by m.skill_id
+            """, nativeQuery = true)
+    List<SkillJobCountRow> countJobsBySkill();
+
     interface SkillNameRow {
         UUID getId();
 
         String getName();
 
         String getNormalizedName();
+    }
+
+    interface SkillJobCountRow {
+        UUID getSkillId();
+
+        Long getJobCount();
     }
 }

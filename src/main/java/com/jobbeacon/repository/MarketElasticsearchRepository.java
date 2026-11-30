@@ -3,8 +3,6 @@ package com.jobbeacon.repository;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.FieldValue;
-import co.elastic.clients.elasticsearch._types.mapping.RuntimeField;
-import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType;
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation;
 import co.elastic.clients.elasticsearch._types.aggregations.AggregationRange;
@@ -13,9 +11,9 @@ import co.elastic.clients.elasticsearch._types.aggregations.Percentiles;
 import co.elastic.clients.elasticsearch._types.query_dsl.BoolQuery;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
-import co.elastic.clients.json.JsonData;
 import com.jobbeacon.exception.base.InternalServerError;
 import com.jobbeacon.search.ElasticsearchProperties;
+import com.jobbeacon.search.SalaryRuntimeField;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -38,29 +36,11 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class MarketElasticsearchRepository {
 
-    /** Salary per job, VND per month (see {@link #SALARY_SCRIPT}). */
-    static final String SALARY = "salary_month_vnd";
-    /** Monthly salaries outside this range are typos or a wrong period, and are left out. */
-    static final long MIN_MONTHLY_SALARY = 2_000_000L;
-    static final long MAX_MONTHLY_SALARY = 300_000_000L;
+    /** Salary per job, VND per month (see {@link SalaryRuntimeField}). */
+    static final String SALARY = SalaryRuntimeField.NAME;
     static final int TOP_SKILLS = 15;
     static final int TOP_PROVINCES = 10;
     static final int TREND_WEEKS = 26;
-
-    /**
-     * Middle of the salary range (or the one end given), converted to VND and to a month: 22 working days, 176 hours.
-     * Jobs without a salary, or 0 for "negotiable", emit nothing.
-     */
-    private static final String SALARY_SCRIPT = """
-            double lo = doc['min_salary'].size() == 0 ? 0 : doc['min_salary'].value;
-            double hi = doc['max_salary'].size() == 0 ? 0 : doc['max_salary'].value;
-            if (lo <= 0 && hi <= 0) { return; }
-            double mid = lo > 0 && hi > 0 ? (lo + hi) / 2.0 : Math.max(lo, hi);
-            if (doc['currency'].size() > 0 && doc['currency'].value == 'USD') { mid *= params.usd; }
-            String period = doc['salary_period'].size() > 0 ? doc['salary_period'].value : 'MONTH';
-            if (period == 'YEAR') { mid /= 12; } else if (period == 'DAY') { mid *= 22; } else if (period == 'HOUR') { mid *= 176; }
-            if (mid >= params.min && mid <= params.max) { emit(mid); }
-            """;
 
     /**
      * Experience buckets, in months; the upper bound is exclusive. 0 gets its own bucket: crawled jobs that state no
@@ -128,7 +108,7 @@ public class MarketElasticsearchRepository {
                     .index(properties.getIndex())
                     .size(0)
                     .trackTotalHits(total -> total.enabled(true))
-                    .runtimeMappings(SALARY, salaryField(usdVndRate))
+                    .runtimeMappings(SALARY, SalaryRuntimeField.of(usdVndRate))
                     .query(query -> query.bool(bool -> applyFilter(bool, filter)))
                     .aggregations(aggregations), Void.class);
             Map<String, Aggregate> result = response.aggregations();
@@ -144,16 +124,6 @@ public class MarketElasticsearchRepository {
             log.error("Market statistics failed because Elasticsearch is unavailable", exception);
             throw new InternalServerError("search_unavailable", "search_unavailable", null);
         }
-    }
-
-    private static RuntimeField salaryField(double usdVndRate) {
-        return RuntimeField.of(field -> field
-                .type(RuntimeFieldType.Double)
-                .script(script -> script
-                        .source(SALARY_SCRIPT)
-                        .params("usd", JsonData.of(usdVndRate))
-                        .params("min", JsonData.of(MIN_MONTHLY_SALARY))
-                        .params("max", JsonData.of(MAX_MONTHLY_SALARY))));
     }
 
     private static BoolQuery.Builder applyFilter(BoolQuery.Builder bool, Filter filter) {

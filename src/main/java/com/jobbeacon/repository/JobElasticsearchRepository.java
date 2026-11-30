@@ -2,74 +2,177 @@ package com.jobbeacon.repository;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
+import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
+import co.elastic.clients.util.ObjectBuilder;
+import com.jobbeacon.configuration.MarketProperties;
 import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.JobSummaryResponse;
-import com.jobbeacon.dto.response.PageResponse;
+import com.jobbeacon.dto.response.JobSearchPageResponse;
 import com.jobbeacon.exception.base.InternalServerError;
 import com.jobbeacon.search.ElasticsearchProperties;
-import lombok.RequiredArgsConstructor;
+import com.jobbeacon.search.FuzzyCorrection;
+import com.jobbeacon.search.SalaryRuntimeField;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 import co.elastic.clients.elasticsearch._types.query_dsl.BoolQuery;
+import co.elastic.clients.elasticsearch._types.query_dsl.Intervals;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
 
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Repository
-@RequiredArgsConstructor
 public class JobElasticsearchRepository {
+
+    private static final Map<String, Float> FUZZY_FIELDS = orderedFuzzyFields();
+    private static final String TEXT_ANALYZER = "vi_text";
+    private static final Pattern EDGE_PUNCTUATION = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
+    /** Sort values: salary high to low, and low to high. */
+    private static final String SORT_SALARY_DESC = "max_salary";
+    private static final String SORT_SALARY_ASC = "salary_asc";
+    /** Any positive salary takes part in the salary sort, so part-time jobs below the market minimum are ranked. */
+    private static final long SORT_MIN_MONTHLY_SALARY = 1L;
+    /** VND per USD for tests built without config; the app reads {@code app.market.usd-vnd-rate}. */
+    static final double DEFAULT_USD_VND_RATE = 25_000;
 
     private final ElasticsearchClient elasticsearchClient;
     private final ElasticsearchProperties properties;
+    private final double usdVndRate;
 
-    public PageResponse<JobSummaryResponse> search(JobSearchRequest request) {
+    @Autowired
+    public JobElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties,
+                                      MarketProperties marketProperties) {
+        this(elasticsearchClient, properties, marketProperties.usdVndRate());
+    }
+
+    JobElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties) {
+        this(elasticsearchClient, properties, DEFAULT_USD_VND_RATE);
+    }
+
+    JobElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties,
+                               double usdVndRate) {
+        this.elasticsearchClient = elasticsearchClient;
+        this.properties = properties;
+        this.usdVndRate = usdVndRate;
+    }
+
+    public JobSearchPageResponse search(JobSearchRequest request) {
         int page = Math.max(request.getPage() - 1, 0);
         int size = request.getSize() > 0 ? request.getSize() : 10;
         String keyword = text(request.getKeyword());
         String sortBy = sortField(request.getSortBy(), keyword);
 
         try {
-            SearchResponse<JsonData> response = elasticsearchClient.search(search -> {
-                search.index(properties.getIndex())
-                        .from(page * size)
-                        .size(size)
-                        .trackTotalHits(total -> total.enabled(true))
-                        .query(query -> query.bool(bool -> applyFilters(bool, request, keyword)));
-                if ("max_salary".equals(sortBy)) {
-                    search.sort(sort -> sort.field(field -> field.field("max_salary").order(SortOrder.Desc)));
-                } else if (!"relevance".equals(sortBy)) {
-                    search.sort(sort -> sort.field(field -> field.field("posted_date").order(SortOrder.Desc)));
-                }
-                return search;
-            }, JsonData.class);
-            List<JobSummaryResponse> content = new ArrayList<>();
-            for (Hit<JsonData> hit : response.hits().hits()) {
-                if (hit.source() == null) {
-                    continue;
-                }
-                content.add(toSummary(hit.id(), hit.source().to(Map.class)));
+            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, page, size, false);
+            List<JobSummaryResponse> content = toSummaries(response);
+            int total = total(response, content);
+            if (total > 0 || keyword.isEmpty() || Boolean.TRUE.equals(request.getExact())) {
+                return JobSearchPageResponse.exact(content, total);
             }
-            long total = response.hits().total() == null ? content.size() : response.hits().total().value();
-            return PageResponse.of(content, (int) Math.min(total, Integer.MAX_VALUE));
+
+            SearchResponse<JsonData> fuzzyResponse;
+            try {
+                fuzzyResponse = runSearch(request, keyword, sortBy, page, size, true);
+            } catch (IOException | ElasticsearchException exception) {
+                // The exact search worked; an empty page beats an error for a fallback that failed.
+                log.warn("(search) fuzzy fallback failed, returning the exact result", exception);
+                return JobSearchPageResponse.exact(content, total);
+            }
+            List<JobSummaryResponse> fuzzyContent = toSummaries(fuzzyResponse);
+            int fuzzyTotal = total(fuzzyResponse, fuzzyContent);
+            if (fuzzyTotal == 0) {
+                return JobSearchPageResponse.exact(fuzzyContent, 0);
+            }
+            String didYouMean = FuzzyCorrection.correct(keyword, highlightFragments(fuzzyResponse));
+            log.info("(search) fuzzy fallback total={} didYouMean={}", fuzzyTotal, didYouMean);
+            return new JobSearchPageResponse(fuzzyContent, fuzzyTotal, true, didYouMean);
         } catch (IOException | ElasticsearchException exception) {
             log.error("Job search failed because Elasticsearch is unavailable", exception);
             throw new InternalServerError("search_unavailable", "search_unavailable", null);
         }
+    }
+
+    private SearchResponse<JsonData> runSearch(JobSearchRequest request, String keyword, String sortBy,
+                                               int page, int size, boolean fuzzy) throws IOException {
+        return elasticsearchClient.search(search -> {
+            search.index(properties.getIndex())
+                    .from(page * size)
+                    .size(size)
+                    .trackTotalHits(total -> total.enabled(true))
+                    .query(query -> query.bool(bool -> {
+                        applyKeyword(bool, keyword, fuzzy);
+                        return applyFilters(bool, request);
+                    }));
+            if (fuzzy) {
+                // Whole field values (no fragments) so every matched word reaches FuzzyCorrection.
+                search.highlight(highlight -> {
+                    highlight.preTags(FuzzyCorrection.PRE_TAG)
+                            .postTags(FuzzyCorrection.POST_TAG)
+                            .numberOfFragments(0);
+                    FUZZY_FIELDS.keySet().forEach(field -> highlight.fields(field, f -> f));
+                    return highlight;
+                });
+            }
+            if (SORT_SALARY_DESC.equals(sortBy) || SORT_SALARY_ASC.equals(sortBy)) {
+                // Salary in VND per month, so USD and yearly salaries compare with the rest.
+                // Jobs without a salary have no value and go last in both directions. Unlike the market
+                // statistics, low (part-time) salaries are kept; implausibly high ones still count as missing.
+                SortOrder order = SORT_SALARY_ASC.equals(sortBy) ? SortOrder.Asc : SortOrder.Desc;
+                search.runtimeMappings(SalaryRuntimeField.NAME, SalaryRuntimeField.of(usdVndRate,
+                                SORT_MIN_MONTHLY_SALARY, SalaryRuntimeField.MAX_MONTHLY_SALARY))
+                        .sort(sort -> sort.field(field -> field
+                                .field(SalaryRuntimeField.NAME)
+                                .order(order)
+                                .missing(FieldValue.of("_last"))))
+                        .sort(sort -> sort.field(field -> field.field("posted_date").order(SortOrder.Desc)));
+            } else if (!"relevance".equals(sortBy)) {
+                search.sort(sort -> sort.field(field -> field.field("posted_date").order(SortOrder.Desc)));
+            }
+            return search;
+        }, JsonData.class);
+    }
+
+    private List<JobSummaryResponse> toSummaries(SearchResponse<JsonData> response) {
+        List<JobSummaryResponse> content = new ArrayList<>();
+        for (Hit<JsonData> hit : response.hits().hits()) {
+            if (hit.source() == null) {
+                continue;
+            }
+            content.add(toSummary(hit.id(), hit.source().to(Map.class)));
+        }
+        return content;
+    }
+
+    private int total(SearchResponse<JsonData> response, List<JobSummaryResponse> content) {
+        long total = response.hits().total() == null ? content.size() : response.hits().total().value();
+        return (int) Math.min(total, Integer.MAX_VALUE);
+    }
+
+    private List<String> highlightFragments(SearchResponse<JsonData> response) {
+        List<String> fragments = new ArrayList<>();
+        for (Hit<JsonData> hit : response.hits().hits()) {
+            hit.highlight().values().forEach(fragments::addAll);
+        }
+        return fragments;
     }
 
     /** Titles to search for; a job counts when it has every word of one of them. */
@@ -133,9 +236,30 @@ public class JobElasticsearchRepository {
         );
     }
 
-    private BoolQuery.Builder applyFilters(BoolQuery.Builder bool, JobSearchRequest request, String keyword) {
+    private void applyKeyword(BoolQuery.Builder bool, String keyword, boolean fuzzy) {
         if (keyword.isEmpty()) {
             bool.must(must -> must.matchAll(match -> match));
+        } else if (fuzzy) {
+            // Fallback when the exact query finds nothing: tolerate typos in the fields people search by.
+            // A non-zero prefix keeps "java" from matching "lava".
+            List<String> terms = fuzzyTerms(keyword);
+            if (terms.size() > 1) {
+                bool.must(must -> must.disMax(disMax -> {
+                    FUZZY_FIELDS.forEach((field, boost) -> disMax.queries(query -> fuzzyPhrase(query, field, boost, terms)));
+                    return disMax;
+                }));
+            } else {
+                bool.must(must -> must.multiMatch(match -> match
+                        .query(keyword)
+                        .fields(FUZZY_FIELDS.entrySet().stream()
+                                .map(field -> field.getKey() + "^" + field.getValue().intValue())
+                                .toList())
+                        .type(TextQueryType.BestFields)
+                        .fuzziness("AUTO")
+                        .prefixLength(1)
+                        .maxExpansions(20)
+                        .operator(Operator.And)));
+            }
         } else {
             bool.must(must -> must.multiMatch(match -> {
                 var builder = match.query(keyword)
@@ -149,7 +273,35 @@ public class JobElasticsearchRepository {
                 return builder;
             }));
         }
+    }
 
+    /**
+     * Every word, each allowing a typo, next to each other and in the typed order, like the exact
+     * branch's phrase. Separate fuzzy words would match "thiết kế ... toàn quốc" for "kế tona".
+     */
+    private ObjectBuilder<Query> fuzzyPhrase(Query.Builder query, String field, float boost, List<String> terms) {
+        List<Intervals> rules = terms.stream()
+                .map(term -> Intervals.of(rule -> rule.fuzzy(fuzzy -> fuzzy
+                        .term(term)
+                        // Fuzzy rules do not analyze their term; normalize it like the indexed text.
+                        .analyzer(TEXT_ANALYZER)
+                        .fuzziness("AUTO")
+                        .prefixLength(1))))
+                .toList();
+        return query.intervals(intervals -> intervals
+                .field(field)
+                .boost(boost)
+                .allOf(allOf -> allOf.intervals(rules).ordered(true).maxGaps(0)));
+    }
+
+    private List<String> fuzzyTerms(String keyword) {
+        return Arrays.stream(keyword.split("\\s+"))
+                .map(term -> EDGE_PUNCTUATION.matcher(term).replaceAll(""))
+                .filter(term -> !term.isEmpty())
+                .toList();
+    }
+
+    private BoolQuery.Builder applyFilters(BoolQuery.Builder bool, JobSearchRequest request) {
         List<String> places = new ArrayList<>(split(request.getLocations()));
         places.addAll(split(request.getLocation(), "\\|"));
         filterLocations(bool, distinct(places));
@@ -276,8 +428,8 @@ public class JobElasticsearchRepository {
         if ("relevance".equals(sortBy)) {
             return keyword.isEmpty() ? "posted_date" : "relevance";
         }
-        if ("max_salary".equals(sortBy)) {
-            return "max_salary";
+        if (SORT_SALARY_DESC.equals(sortBy) || SORT_SALARY_ASC.equals(sortBy)) {
+            return sortBy;
         }
         return "posted_date";
     }
@@ -329,5 +481,13 @@ public class JobElasticsearchRepository {
             return null;
         }
         return Instant.parse(String.valueOf(value));
+    }
+
+    private static Map<String, Float> orderedFuzzyFields() {
+        Map<String, Float> fields = new LinkedHashMap<>();
+        fields.put("title", 3f);
+        fields.put("skills.name", 2f);
+        fields.put("company_name", 2f);
+        return Collections.unmodifiableMap(fields);
     }
 }
