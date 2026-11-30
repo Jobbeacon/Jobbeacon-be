@@ -159,6 +159,11 @@ server:
   forward-headers-strategy: framework
 
 management:
+  metrics:
+    distribution:
+      # Latency buckets so Grafana can show p50/p95/p99 (dashboard "Chi tiết service").
+      percentiles-histogram:
+        http.server.requests: true
   endpoints:
     web:
       exposure:
