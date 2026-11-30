@@ -37,16 +37,24 @@ public class JobElasticsearchRepository {
     private final ElasticsearchClient elasticsearchClient;
     private final ElasticsearchProperties properties;
 
+    /** index.max_result_window set by Jobbeacon-sync (JobsIndex): from + size must not exceed it. */
+    static final int MAX_RESULT_WINDOW = 100_000;
+
     public PageResponse<JobSummaryResponse> search(JobSearchRequest request) {
         int page = Math.max(request.getPage() - 1, 0);
-        int size = request.getSize() > 0 ? request.getSize() : 10;
+        int requestedSize = request.getSize() > 0 ? request.getSize() : 10;
+        long requestedFrom = (long) page * requestedSize;
+        // Past the window Elasticsearch rejects the query: ask only for hits inside it
+        // (size 0 still returns the total), so deep pages come back empty instead of 500.
+        int from = (int) Math.min(requestedFrom, MAX_RESULT_WINDOW);
+        int size = (int) Math.max(Math.min(requestedSize, MAX_RESULT_WINDOW - requestedFrom), 0);
         String keyword = text(request.getKeyword());
         String sortBy = sortField(request.getSortBy(), keyword);
 
         try {
             SearchResponse<JsonData> response = elasticsearchClient.search(search -> {
                 search.index(properties.getIndex())
-                        .from(page * size)
+                        .from(from)
                         .size(size)
                         .trackTotalHits(total -> total.enabled(true))
                         .query(query -> query.bool(bool -> applyFilters(bool, request, keyword)));
