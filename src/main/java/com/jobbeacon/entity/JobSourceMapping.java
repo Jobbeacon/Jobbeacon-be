@@ -17,6 +17,7 @@ import lombok.Setter;
 
 import java.io.Serializable;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -52,6 +53,18 @@ public class JobSourceMapping {
 
     @Column(name = "crawled_at")
     private Instant crawledAt;
+
+    /** When this posting's content was last confirmed to have changed; the clock {@link com.jobbeacon.recrawl.BackoffEngine} ages from. */
+    @Column(name = "last_changed_at")
+    private Instant lastChangedAt;
+
+    /** Next date to recrawl this posting, or null once it is {@link #confirmedRemovedAt confirmed removed}. */
+    @Column(name = "next_recrawl_at")
+    private LocalDate nextRecrawlAt;
+
+    /** Set once a recrawl finds this posting gone from its source (not merely past its own expired_date). */
+    @Column(name = "confirmed_removed_at")
+    private Instant confirmedRemovedAt;
 
     @Getter
     @Setter
