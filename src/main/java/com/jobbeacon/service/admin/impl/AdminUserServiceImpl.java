@@ -2,6 +2,7 @@ package com.jobbeacon.service.admin.impl;
 
 import com.jobbeacon.constant.UserRole;
 import com.jobbeacon.constant.UserStatus;
+import com.jobbeacon.dto.message.UserUpsertedPayload;
 import com.jobbeacon.dto.request.admin.AdminPageQuery;
 import com.jobbeacon.dto.request.admin.AdminUserUpdateRequest;
 import com.jobbeacon.dto.response.PageResponse;
@@ -13,6 +14,7 @@ import com.jobbeacon.entity.CvSkillMapping;
 import com.jobbeacon.entity.Province;
 import com.jobbeacon.entity.User;
 import com.jobbeacon.entity.UserJobPreference;
+import com.jobbeacon.event.UserContactChangedEvent;
 import com.jobbeacon.exception.base.BadRequestException;
 import com.jobbeacon.exception.base.ConflictException;
 import com.jobbeacon.exception.base.NotFoundException;
@@ -24,6 +26,7 @@ import com.jobbeacon.service.admin.AdminUserService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -50,6 +53,7 @@ public class AdminUserServiceImpl implements AdminUserService {
   private final CvProfileRepository cvProfileRepository;
   private final CvSkillMappingRepository cvSkillMappingRepository;
   private final UserJobPreferenceRepository userJobPreferenceRepository;
+  private final ApplicationEventPublisher eventPublisher;
 
   @Override
   @Transactional(readOnly = true)
@@ -124,12 +128,18 @@ public class AdminUserServiceImpl implements AdminUserService {
       }
     }
 
+    final UserUpsertedPayload before = UserUpsertedPayload.of(user);
     if (request.getDisplayName() != null && !request.getDisplayName().isBlank()) {
       user.setDisplayName(request.getDisplayName().trim());
     }
     user.setRole(nextRole);
     user.setStatus(nextStatus);
-    userRepository.save(user);
+    final User saved = userRepository.save(user);
+    // The notification service copies name, status and role (who gets admin alerts); tell it after commit.
+    final UserUpsertedPayload after = UserUpsertedPayload.of(saved);
+    if (!Objects.equals(before, after)) {
+      eventPublisher.publishEvent(new UserContactChangedEvent(after));
+    }
     return detail(id);
   }
 
