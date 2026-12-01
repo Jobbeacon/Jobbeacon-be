@@ -4,8 +4,8 @@ import com.google.genai.types.FunctionDeclaration;
 import com.google.genai.types.Schema;
 import com.google.genai.types.Type;
 import com.jobbeacon.dto.request.JobSearchRequest;
+import com.jobbeacon.dto.response.JobSearchPageResponse;
 import com.jobbeacon.dto.response.JobSummaryResponse;
-import com.jobbeacon.dto.response.PageResponse;
 import com.jobbeacon.service.JobService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -24,6 +24,8 @@ public class SearchJobsTool implements LlmTool {
     public static final String NAME = "search_jobs";
 
     private static final String IGNORED_FILTERS = "ignored_filters";
+    private static final String FUZZY = "fuzzy";
+    private static final String DID_YOU_MEAN = "did_you_mean";
     private static final String COMPACT_NOTE = "Danh sách đã hiển thị cho user theo thứ tự này";
 
     private final JobService jobService;
@@ -94,7 +96,7 @@ public class SearchJobsTool implements LlmTool {
                 .build());
         properties.put("sortBy", stringOf(filterValues.sortBy(),
                 "Cách sắp xếp: relevance (phù hợp nhất với keywords), posted_date (mới đăng nhất), "
-                        + "max_salary (lương cao nhất). Mặc định relevance khi có keywords, ngược lại posted_date."));
+                        + "max_salary (lương cao nhất trước), salary_asc (lương thấp nhất trước). Mặc định relevance khi có keywords, ngược lại posted_date."));
         properties.put("size", Schema.builder()
                 .type(Type.Known.INTEGER)
                 .minimum(1.0)
@@ -107,6 +109,8 @@ public class SearchJobsTool implements LlmTool {
                 .description("Tìm kiếm việc làm theo yêu cầu của người dùng. Trả về danh sách tin tuyển dụng "
                         + "(id, chức danh, công ty, mức lương, địa điểm, ngày đăng) và tổng số kết quả. "
                         + "Không có currency nghĩa là lương tính bằng VND. "
+                        + "fuzzy=true nghĩa là không có tin khớp đúng từ khóa, đây là kết quả gần đúng "
+                        + "(did_you_mean là từ khóa đã sửa nếu có). "
                         + "Bộ lọc có giá trị không hợp lệ sẽ bị bỏ qua và liệt kê trong ignored_filters. "
                         + "Dùng id với get_job_detail để xem chi tiết.")
                 .parameters(Schema.builder()
@@ -138,12 +142,13 @@ public class SearchJobsTool implements LlmTool {
             request.setSortBy(SearchFilterValues.SORT_RELEVANCE);
         }
 
-        PageResponse<JobSummaryResponse> result = jobService.searchJobs(request).getData();
+        JobSearchPageResponse result = jobService.searchJobs(request).getData();
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("total", result.getAmount());
         response.put("page", request.getPage());
         response.put("size", request.getSize());
         response.put("jobs", result.getContent().stream().map(this::toItem).toList());
+        putFuzzy(response, result.isFuzzy(), result.getDidYouMean());
         if (!ignored.isEmpty()) {
             response.put(IGNORED_FILTERS, ignored);
         }
@@ -164,9 +169,18 @@ public class SearchJobsTool implements LlmTool {
         compacted.put("page", result.get("page"));
         compacted.put("size", result.get("size"));
         compacted.put("job_ids", jobIds);
+        putFuzzy(compacted, Boolean.TRUE.equals(result.get(FUZZY)), result.get(DID_YOU_MEAN));
         LlmToolArgs.putIfNotNull(compacted, IGNORED_FILTERS, result.get(IGNORED_FILTERS));
         compacted.put("note", COMPACT_NOTE);
         return compacted;
+    }
+
+    /** Only for approximate results, so the model can say the keyword was corrected. */
+    private static void putFuzzy(Map<String, Object> map, boolean fuzzy, Object didYouMean) {
+        if (fuzzy) {
+            map.put(FUZZY, true);
+            LlmToolArgs.putIfNotNull(map, DID_YOU_MEAN, didYouMean);
+        }
     }
 
     @Override

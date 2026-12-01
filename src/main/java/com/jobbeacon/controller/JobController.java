@@ -3,9 +3,11 @@ package com.jobbeacon.controller;
 import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.FacetItemResponse;
 import com.jobbeacon.dto.response.JobFacetsResponse;
+import com.jobbeacon.dto.response.JobSuggestResponse;
 import com.jobbeacon.dto.response.ResponseGeneral;
 import com.jobbeacon.service.JobFacetService;
 import com.jobbeacon.service.JobService;
+import com.jobbeacon.service.JobSuggestService;
 import com.jobbeacon.utils.JsonUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -21,6 +23,7 @@ public class JobController {
 
     private final JobService jobService;
     private final JobFacetService jobFacetService;
+    private final JobSuggestService jobSuggestService;
 
     @GetMapping
     public ResponseGeneral<?> searchJobs(@RequestParam Map<String, Object> params){
@@ -39,6 +42,12 @@ public class JobController {
     @GetMapping("/sources")
     public ResponseGeneral<List<FacetItemResponse>> sources() {
         return ResponseGeneral.ofSuccess("success", jobFacetService.sourcesInUse());
+    }
+
+    @GetMapping("/suggest")
+    public ResponseGeneral<JobSuggestResponse> suggest(@RequestParam(value = "q", required = false) String q,
+                                                       @RequestParam(value = "size", required = false) Integer size) {
+        return ResponseGeneral.ofSuccess("success", jobSuggestService.suggest(q, size));
     }
 
     @GetMapping("/{jobId}")

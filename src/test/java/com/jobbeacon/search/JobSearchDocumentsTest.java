@@ -1,5 +1,6 @@
 package com.jobbeacon.search;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -71,17 +72,46 @@ class JobSearchDocumentsTest {
         JobLocation jobLocation = new JobLocation();
         jobLocation.setProvince(province);
 
-        ObjectMapper mapper = new ObjectMapper()
-                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        Map<?, ?> payload = mapper.convertValue(JobSearchDocuments.from(job, List.of(jobLocation)), Map.class);
+        Map<?, ?> payload = snakeCaseMapper().convertValue(JobSearchDocuments.from(job, List.of(jobLocation)), Map.class);
 
         assertThat(payload.get("title")).isEqualTo("Backend Java");
+        assertThat(payload.get("title_key")).isEqualTo("backend java");
         assertThat(payload.get("description")).isEqualTo("Làm API");
         assertThat(payload.get("company_name")).isEqualTo("Công ty A");
         assertThat(payload.get("province_ids")).isEqualTo(List.of("01"));
         assertThat(payload.get("province_names")).isEqualTo(List.of("Hà Nội"));
         assertThat(payload.get("posted_date")).isEqualTo("2026-10-01T00:00:00Z");
+    }
+
+    @Test
+    void titleKeyStripsBracketsSalaryAndUrgencyNoise() {
+        Job job = new Job();
+        job.setTitle("Kế Toán Tổng Hợp - Lương 15tr [Gấp]");
+
+        Map<?, ?> payload = snakeCaseMapper().convertValue(JobSearchDocuments.from(job, List.of()), Map.class);
+
+        assertThat(payload.get("title")).isEqualTo("Kế Toán Tổng Hợp - Lương 15tr [Gấp]");
+        assertThat(payload.get("title_key")).isEqualTo("ke toan tong hop");
+    }
+
+    @Test
+    void titleKeyIsNullWhenTitleMissingOrOnlyNoise() {
+        Job noTitle = new Job();
+        Job noiseOnly = new Job();
+        noiseOnly.setTitle("[Gấp] Hot");
+
+        assertThat(JobSearchDocuments.from(noTitle, null).titleKey()).isNull();
+        assertThat(JobSearchDocuments.from(noiseOnly, null).titleKey()).isNull();
+        Map<String, Object> payload = snakeCaseMapper().convertValue(JobSearchDocuments.from(noTitle, null), new TypeReference<>() {
+        });
+        assertThat(payload).containsKey("title_key");
+        assertThat(payload.get("title_key")).isNull();
+    }
+
+    private static ObjectMapper snakeCaseMapper() {
+        return new ObjectMapper()
+                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                .registerModule(new JavaTimeModule())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     }
 }

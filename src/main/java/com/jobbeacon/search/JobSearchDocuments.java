@@ -6,6 +6,7 @@ import com.jobbeacon.entity.JobLocation;
 import com.jobbeacon.entity.JobSourceMapping;
 import com.jobbeacon.entity.Province;
 import com.jobbeacon.utils.HtmlTextUtils;
+import com.jobbeacon.utils.dedup.JobTitleNormalizer;
 
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -45,6 +46,7 @@ public final class JobSearchDocuments {
         return new JobSearchDocument(
                 job.getId(),
                 job.getTitle(),
+                titleKey(job.getTitle()),
                 HtmlTextUtils.toPlainText(job.getDescription()),
                 HtmlTextUtils.toPlainText(job.getBenefits()),
                 company == null ? null : company.getId(),
@@ -65,6 +67,11 @@ public final class JobSearchDocuments {
                 job.getExpiredDate(),
                 sources
         );
+    }
+
+    private static String titleKey(String title) {
+        String key = JobTitleNormalizer.normalize(title);
+        return key.isEmpty() ? null : key;
     }
 
     private static List<JobSearchDocument.Ref> sortedRefs(List<JobSearchDocument.Ref> refs) {
