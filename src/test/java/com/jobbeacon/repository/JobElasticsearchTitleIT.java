@@ -35,6 +35,7 @@ class JobElasticsearchTitleIT {
       new GenericContainer<>("docker.elastic.co/elasticsearch/elasticsearch:8.15.3")
           .withEnv("discovery.type", "single-node")
           .withEnv("xpack.security.enabled", "false")
+          // A nearly full host disk would otherwise leave the index without shards.
           .withEnv("cluster.routing.allocation.disk.threshold_enabled", "false")
           .withEnv("ES_JAVA_OPTS", "-Xms512m -Xmx512m")
           .withExposedPorts(9200)

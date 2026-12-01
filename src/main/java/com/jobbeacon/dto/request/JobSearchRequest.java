@@ -43,4 +43,10 @@ public class JobSearchRequest extends PageRequestDto {
 
     /** true thì chỉ tìm chính xác, không chạy tìm gần đúng khi không có kết quả. */
     private Boolean exact;
+
+    /** Khung bản đồ đang nhìn: minLon,minLat,maxLon,maxLat (thứ tự của Leaflet toBBoxString). */
+    private String bbox;
+
+    /** Một ghim trên bản đồ: w:<mã phường> hoặc p:<mã tỉnh>. */
+    private String place;
 }

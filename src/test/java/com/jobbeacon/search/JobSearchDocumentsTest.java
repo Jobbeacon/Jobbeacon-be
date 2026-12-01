@@ -12,6 +12,7 @@ import com.jobbeacon.entity.JobSource;
 import com.jobbeacon.entity.JobSourceMapping;
 import com.jobbeacon.entity.Province;
 import com.jobbeacon.entity.Skill;
+import com.jobbeacon.entity.Ward;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -113,5 +114,99 @@ class JobSearchDocumentsTest {
                 .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    }
+
+    @Test
+    void placesPinWardsAtTheirCentreAndProvinceOnlyJobsAtTheProvinceCentre() {
+        Province hanoi = province("01", "Hà Nội");
+        Province hcm = province("79", "Hồ Chí Minh");
+
+        List<JobSearchDocument.Place> places = JobSearchDocuments.places(List.of(
+                location(hanoi, ward("00070", "Hoàn Kiếm", "01")),
+                location(hcm, null)
+        ));
+
+        assertThat(places).extracting(JobSearchDocument.Place::key).containsExactly("w:00070", "p:79");
+        JobSearchDocument.Place ward = places.get(0);
+        assertThat(ward.precision()).isEqualTo("ward");
+        assertThat(ward.wardName()).isEqualTo("Hoàn Kiếm");
+        assertThat(ward.provinceName()).isEqualTo("Hà Nội");
+        assertThat(ward.location().lat()).isEqualTo(21.032);
+        assertThat(ward.location().lon()).isEqualTo(105.85);
+        JobSearchDocument.Place province = places.get(1);
+        assertThat(province.precision()).isEqualTo("province");
+        assertThat(province.wardId()).isNull();
+        // Ho Chi Minh City is pinned on its centre, phường Sài Gòn.
+        assertThat(province.location().lat()).isEqualTo(10.7805);
+        assertThat(province.location().lon()).isEqualTo(106.704);
+    }
+
+    @Test
+    void provinceOnlyPlaceIsDroppedWhenTheJobHasAWardThereAndDuplicatesCollapse() {
+        Province hanoi = province("01", "Hà Nội");
+        Ward hoanKiem = ward("00070", "Hoàn Kiếm", "01");
+
+        List<JobSearchDocument.Place> places = JobSearchDocuments.places(List.of(
+                location(hanoi, null),
+                location(hanoi, hoanKiem),
+                location(hanoi, hoanKiem)
+        ));
+
+        assertThat(places).extracting(JobSearchDocument.Place::key).containsExactly("w:00070");
+    }
+
+    @Test
+    void unmappedOrMissingLocationsGiveNoPlace() {
+        assertThat(JobSearchDocuments.places(List.of(location(null, null)))).isEmpty();
+        assertThat(JobSearchDocuments.places(List.of())).isEmpty();
+        assertThat(JobSearchDocuments.places(null)).isEmpty();
+    }
+
+    @Test
+    void payloadCarriesPlacesWithAGeoPoint() {
+        Job job = new Job();
+        job.setId(UUID.randomUUID());
+        job.setTitle("Tester");
+        job.setSkills(Set.of());
+        job.setCategories(Set.of());
+        job.setJobSourceMappings(Set.of());
+        ObjectMapper mapper = new ObjectMapper()
+                .setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                .registerModule(new JavaTimeModule());
+
+        Map<?, ?> payload = mapper.convertValue(JobSearchDocuments.from(job,
+                List.of(location(province("01", "Hà Nội"), ward("00070", "Hoàn Kiếm", "01")))), Map.class);
+
+        assertThat(payload.get("places")).isEqualTo(List.of(Map.of(
+                "key", "w:00070",
+                "ward_id", "00070",
+                "ward_name", "Hoàn Kiếm",
+                "province_id", "01",
+                "province_name", "Hà Nội",
+                "location", Map.of("lat", 21.032, "lon", 105.85),
+                "precision", "ward"
+        )));
+    }
+
+    private static Province province(String id, String name) {
+        Province province = new Province();
+        province.setId(id);
+        province.setNameLocal(name);
+        return province;
+    }
+
+    private static Ward ward(String id, String name, String provinceId) {
+        Ward ward = new Ward();
+        ward.setId(id);
+        ward.setNameLocal(name);
+        ward.setProvinceId(provinceId);
+        return ward;
+    }
+
+    private static JobLocation location(Province province, Ward ward) {
+        JobLocation location = new JobLocation();
+        location.setProvince(province);
+        location.setWard(ward);
+        return location;
     }
 }

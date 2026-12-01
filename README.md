@@ -118,6 +118,16 @@ mvn spring-boot:run
 
 `SEARCH_BACKFILL_ON_STARTUP=true` ghi một hàng outbox cho mỗi job hiện có. CDC kéo các hàng đó lên index `jobs`.
 
+Khi đổi hình dạng document tìm kiếm (thêm hoặc đổi cách tính một trường), tăng `JobSearchDocuments.VERSION`. Lần khởi động sau, `JobSearchDocumentUpgrader` tự ghi lại outbox cho mọi job **một lần** rồi lưu phiên bản vào bảng `search_document_state`, không cần đặt biến nào. Nó chỉ chạy khi index đã map các trường trong `JobSearchDocuments.REQUIRED_MAPPED_FIELDS`, nên phải deploy `Jobbeacon-sync` (mapping mới) **trước** BE; nếu chưa, BE ghi cảnh báo và thử lại ở lần khởi động sau. Tắt bằng `app.search.document-upgrade-on-startup=false`.
+
+### Bản đồ
+
+Mỗi document có `places` (nested): một ghim cho mỗi phường/xã của job, hoặc tâm tỉnh khi tin chỉ ghi tỉnh. Toạ độ là **tâm phường/xã** lấy từ `address/vn-admin-2025.json` (vietnamadminunits, MIT, đủ 3 321 phường); tâm tỉnh là phường trung tâm hành chính (`AdminUnitCoordinates`). Không geocode từng địa chỉ.
+
+- `GET /api/v1/jobs` nhận thêm `bbox=minLon,minLat,maxLon,maxLat` (khung bản đồ) và `place=w:<mã phường>|p:<mã tỉnh>`; mỗi job trả `place_keys`.
+- `GET /api/v1/jobs/map` nhận mọi bộ lọc của `/jobs` (+ `bbox`), trả `points[{key, lat, lon, precision, label, job_count}]`, `total_in_view`, `without_location`.
+- `GET /api/v1/jobs/{id}` trả thêm `places[{key, ward_name, province_name, lat, lon, precision}]` (đọc Postgres).
+
 ## Đánh giá chatbot (JobBeacon Agent)
 
 Hai lớp kiểm tra:
