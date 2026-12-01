@@ -13,28 +13,8 @@ import java.util.UUID;
 @Repository
 public interface JobSearchBackfillRepository extends BaseRepository<Job> {
 
-    @Query(
-        """
-            select distinct j
-            from Job j
-            left join fetch j.company
-            left join fetch j.skills
-            left join fetch j.categories
-            left join fetch j.jobSourceMappings m
-            left join fetch m.source
-        """
-    )
-    List<Job> findAllForSearchBackfill();
-
-    @Query(
-        """
-            select jl
-            from JobLocation jl
-            left join fetch jl.province
-            left join fetch jl.job
-        """
-    )
-    List<JobLocation> findLocationsForSearchBackfill();
+    @Query("select j.id from Job j order by j.id")
+    List<UUID> findAllIdsForSearchBackfill();
 
     @Query(
         """
