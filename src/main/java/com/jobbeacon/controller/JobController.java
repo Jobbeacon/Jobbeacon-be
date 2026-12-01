@@ -31,6 +31,12 @@ public class JobController {
         return jobService.searchJobs(jobSearchRequest);
     }
 
+    /** Ghim bản đồ cho các job khớp cùng bộ lọc với GET /jobs, thêm bbox để chỉ lấy trong khung đang nhìn. */
+    @GetMapping("/map")
+    public ResponseGeneral<?> jobMap(@RequestParam Map<String, Object> params) {
+        return jobService.getJobMap(JsonUtils.convert(params, JobSearchRequest.class));
+    }
+
     @GetMapping("/facets")
     public ResponseGeneral<JobFacetsResponse> facets() {
         return ResponseGeneral.ofSuccess(

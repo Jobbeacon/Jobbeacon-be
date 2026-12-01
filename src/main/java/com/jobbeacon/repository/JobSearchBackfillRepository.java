@@ -35,6 +35,7 @@ public interface JobSearchBackfillRepository extends BaseRepository<Job> {
             select jl
             from JobLocation jl
             left join fetch jl.province
+            left join fetch jl.ward
             where jl.job.id in :jobIds
         """
     )

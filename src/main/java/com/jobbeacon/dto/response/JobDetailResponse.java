@@ -21,5 +21,6 @@ public record JobDetailResponse (
     String benefits,
     List<SkillResponse> skills,
     List<CategoryResponse> categories,
-    List<JobSourceResponse> jobSources
+    List<JobSourceResponse> jobSources,
+    List<JobPlaceResponse> places
 ){}

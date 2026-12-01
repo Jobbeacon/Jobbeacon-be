@@ -6,13 +6,19 @@ import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
+import co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.json.JsonData;
 import co.elastic.clients.util.ObjectBuilder;
+import com.jobbeacon.address.AdminUnitCoordinates;
 import com.jobbeacon.configuration.MarketProperties;
 import com.jobbeacon.dto.request.JobSearchRequest;
+import com.jobbeacon.dto.response.JobMapResponse;
 import com.jobbeacon.dto.response.JobSummaryResponse;
 import com.jobbeacon.dto.response.JobSearchPageResponse;
+import com.jobbeacon.exception.base.BadRequestException;
 import com.jobbeacon.exception.base.InternalServerError;
 import com.jobbeacon.search.ElasticsearchProperties;
 import com.jobbeacon.search.FuzzyCorrection;
@@ -35,6 +41,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -203,6 +210,105 @@ public class JobElasticsearchRepository {
 
     private enum KeywordMode { EXACT, UNORDERED, FUZZY }
 
+    /** More pins than there are wards (3 321) and provinces (34), so no pin is ever cut off. */
+    static final int MAX_PINS = 4_000;
+
+    /**
+     * Pins for every job the same request would list: one per ward (or province when that is all a posting
+     * names), counted in jobs. With {@code bbox}, only jobs and pins inside the box.
+     */
+    public JobMapResponse map(JobSearchRequest request) {
+        String keyword = text(request.getKeyword());
+        Box box = Box.parse(request.getBbox());
+        try {
+            SearchResponse<JsonData> response = elasticsearchClient.search(search -> search
+                    .index(properties.getIndex())
+                    .size(0)
+                    .query(query -> query.bool(bool -> {
+                        applyKeyword(bool, keyword, KeywordMode.EXACT);
+                        return applyFilters(bool, request);
+                    }))
+                    .aggregations("places", places -> places
+                            .nested(nested -> nested.path("places"))
+                            .aggregations("in_view", inView -> inView
+                                    .filter(box == null ? Query.of(all -> all.matchAll(match -> match)) : box.query())
+                                    .aggregations("jobs", jobs -> jobs.reverseNested(reverse -> reverse))
+                                    .aggregations("pins", pins -> pins
+                                            .terms(terms -> terms.field("places.key").size(MAX_PINS))
+                                            .aggregations("jobs", jobs -> jobs.reverseNested(reverse -> reverse)))))
+                    .aggregations("without_location", without -> without
+                            .filter(filter -> filter.bool(bool -> bool.mustNot(not -> not.nested(nested -> nested
+                                    .path("places")
+                                    .query(inner -> inner.exists(exists -> exists.field("places.key")))))))),
+                    JsonData.class);
+            Aggregate inView = response.aggregations().get("places").nested().aggregations().get("in_view");
+            List<JobMapResponse.Point> points = new ArrayList<>();
+            for (StringTermsBucket bucket : inView.filter().aggregations().get("pins").sterms().buckets().array()) {
+                JobMapResponse.Point point = point(bucket.key().stringValue(),
+                        bucket.aggregations().get("jobs").reverseNested().docCount());
+                if (point != null) {
+                    points.add(point);
+                }
+            }
+            return new JobMapResponse(
+                    points,
+                    inView.filter().aggregations().get("jobs").reverseNested().docCount(),
+                    response.aggregations().get("without_location").filter().docCount()
+            );
+        } catch (IOException | ElasticsearchException exception) {
+            log.error("Job map failed because Elasticsearch is unavailable", exception);
+            throw new InternalServerError("search_unavailable", "search_unavailable", null);
+        }
+    }
+
+    private static JobMapResponse.Point point(String key, long jobCount) {
+        if (key.startsWith("w:")) {
+            AdminUnitCoordinates.Point ward = AdminUnitCoordinates.ward(key.substring(2));
+            return ward == null ? null : new JobMapResponse.Point(
+                    key, ward.lat(), ward.lon(), "ward", ward.name() + ", " + ward.provinceName(), jobCount);
+        }
+        if (key.startsWith("p:")) {
+            AdminUnitCoordinates.Point province = AdminUnitCoordinates.province(key.substring(2));
+            return province == null ? null : new JobMapResponse.Point(
+                    key, province.lat(), province.lon(), "province", province.name(), jobCount);
+        }
+        return null;
+    }
+
+    /** The map's visible area, as Leaflet's toBBoxString writes it: minLon,minLat,maxLon,maxLat. */
+    record Box(double minLon, double minLat, double maxLon, double maxLat) {
+
+        static Box parse(String value) {
+            if (value == null || value.isBlank()) {
+                return null;
+            }
+            String[] parts = value.split(",");
+            if (parts.length != 4) {
+                throw new BadRequestException("invalid_bbox");
+            }
+            try {
+                Box box = new Box(Double.parseDouble(parts[0].trim()), Double.parseDouble(parts[1].trim()),
+                        Double.parseDouble(parts[2].trim()), Double.parseDouble(parts[3].trim()));
+                if (box.minLat < -90 || box.maxLat > 90 || box.minLat > box.maxLat
+                        || box.minLon < -180 || box.maxLon > 180 || box.minLon > box.maxLon) {
+                    throw new BadRequestException("invalid_bbox");
+                }
+                return box;
+            } catch (NumberFormatException exception) {
+                throw new BadRequestException("invalid_bbox");
+            }
+        }
+
+        /** Matches a place document (inside the {@code places} nested context). */
+        Query query() {
+            return Query.of(query -> query.geoBoundingBox(geo -> geo
+                    .field("places.location")
+                    .boundingBox(bounds -> bounds.tlbr(corners -> corners
+                            .topLeft(corner -> corner.latlon(point -> point.lat(maxLat).lon(minLon)))
+                            .bottomRight(corner -> corner.latlon(point -> point.lat(minLat).lon(maxLon)))))));
+        }
+    }
+
     /** Titles to search for; a job counts when it has every word of one of them. */
     public record TitleQuery(String title, float boost) {
     }
@@ -251,6 +357,14 @@ public class JobElasticsearchRepository {
         List<String> locations = source.get("locations") instanceof List<?> values
                 ? values.stream().map(String::valueOf).toList()
                 : List.of();
+        List<String> placeKeys = source.get("places") instanceof List<?> places
+                ? places.stream()
+                .filter(Map.class::isInstance)
+                .map(place -> ((Map<?, ?>) place).get("key"))
+                .filter(Objects::nonNull)
+                .map(String::valueOf)
+                .toList()
+                : List.of();
         return new JobSummaryResponse(
                 id == null ? UUID.fromString(hitId) : UUID.fromString(String.valueOf(id)),
                 text(source.get("title")),
@@ -260,7 +374,8 @@ public class JobElasticsearchRepository {
                 locations,
                 text(source.get("currency")),
                 text(source.get("company_logo_url")),
-                instant(source.get("posted_date"))
+                instant(source.get("posted_date")),
+                placeKeys
         );
     }
 
@@ -354,7 +469,27 @@ public class JobElasticsearchRepository {
         filterExperience(bool, split(request.getExperience()));
         filterPostedWithin(bool, split(request.getPostedWithin()));
         filterSalary(bool, request.getMinSalary(), request.getMaxSalary());
+        filterPlace(bool, text(request.getPlace()));
+        filterBox(bool, Box.parse(request.getBbox()));
         return bool;
+    }
+
+    /** Jobs with a pin at this key (w:<ward id> or p:<province id>). */
+    private void filterPlace(BoolQuery.Builder bool, String key) {
+        if (key.isEmpty()) {
+            return;
+        }
+        bool.filter(filter -> filter.nested(nested -> nested
+                .path("places")
+                .query(query -> query.term(term -> term.field("places.key").value(key)))));
+    }
+
+    /** Jobs with at least one pin inside the box. */
+    private void filterBox(BoolQuery.Builder bool, Box box) {
+        if (box == null) {
+            return;
+        }
+        bool.filter(filter -> filter.nested(nested -> nested.path("places").query(box.query())));
     }
 
     private void filterLocations(BoolQuery.Builder bool, List<String> places) {
