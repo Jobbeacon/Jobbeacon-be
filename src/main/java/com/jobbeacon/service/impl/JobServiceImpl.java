@@ -6,6 +6,8 @@ import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.CategoryResponse;
 import com.jobbeacon.dto.response.CompanyResponse;
 import com.jobbeacon.dto.response.JobDetailResponse;
+import com.jobbeacon.dto.response.JobMapResponse;
+import com.jobbeacon.dto.response.JobPlaceResponse;
 import com.jobbeacon.dto.response.JobSourceResponse;
 import com.jobbeacon.dto.response.JobSummaryResponse;
 import com.jobbeacon.dto.response.SkillResponse;
@@ -28,6 +30,7 @@ import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobRepository;
 import com.jobbeacon.repository.JobSourceMappingRepository;
 import com.jobbeacon.repository.JobSourceRepository;
+import com.jobbeacon.search.JobSearchDocuments;
 import com.jobbeacon.search.JobSearchOutboxService;
 import com.jobbeacon.repository.SemanticEmbeddingRepository;
 import com.jobbeacon.service.CategoryClassificationService;
@@ -393,6 +396,12 @@ public class JobServiceImpl implements JobService {
         return ResponseGeneral.ofSuccess("success", jobElasticsearchRepository.search(req));
     }
 
+    @Override
+    public ResponseGeneral<JobMapResponse> getJobMap(JobSearchRequest req) {
+        req.setCategories(expandCategoryFilter(req.getCategories()));
+        return ResponseGeneral.ofSuccess("success", jobElasticsearchRepository.map(req));
+    }
+
     /**
      * A chosen category also matches jobs tagged with any descendant. The stored
      * category is often the deepest node, while the filter can name a parent.
@@ -477,8 +486,22 @@ public class JobServiceImpl implements JobService {
                 job.getBenefits(),
                 skills,
                 categories,
-                jobSources
+                jobSources,
+                places(job)
         );
+    }
+
+    private List<JobPlaceResponse> places(Job job) {
+        return JobSearchDocuments.places(jobLocationRepository.findByJobId(job.getId())).stream()
+                .map(place -> new JobPlaceResponse(
+                        place.key(),
+                        place.wardName(),
+                        place.provinceName(),
+                        place.location().lat(),
+                        place.location().lon(),
+                        place.precision()
+                ))
+                .toList();
     }
 
     private CategoryResponse toCategoryTree(Category category) {

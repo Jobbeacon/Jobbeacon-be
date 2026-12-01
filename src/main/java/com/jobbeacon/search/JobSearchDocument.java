@@ -25,11 +25,30 @@ public record JobSearchDocument(
         String salaryPeriod,
         Instant postedDate,
         Instant expiredDate,
-        List<SourceRef> sources
+        List<SourceRef> sources,
+        List<Place> places
 ) {
     public record Ref(UUID id, String name) {
     }
 
     public record SourceRef(String domain, String jobUrl) {
+    }
+
+    /**
+     * Where a job sits on the map. {@code key} is {@code w:<ward id>} or {@code p:<province id>} when the job
+     * names only a province; {@code location} is that unit's centre, so it is approximate by design.
+     */
+    public record Place(
+            String key,
+            String wardId,
+            String wardName,
+            String provinceId,
+            String provinceName,
+            GeoPoint location,
+            String precision
+    ) {
+    }
+
+    public record GeoPoint(double lat, double lon) {
     }
 }

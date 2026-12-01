@@ -26,7 +26,7 @@ public interface JobLocationRepository extends BaseRepository<JobLocation> {
     )
     List<CompanyProvince> getProvincesNameByCompanyIds(@Param("companyIds") Collection<UUID> companyIds);
 
-    @Query("select jl from JobLocation jl left join fetch jl.province where jl.job.id = :jobId")
+    @Query("select jl from JobLocation jl left join fetch jl.province left join fetch jl.ward where jl.job.id = :jobId")
     List<JobLocation> findByJobId(@Param("jobId") UUID jobId);
 
     @Query(

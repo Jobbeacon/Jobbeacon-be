@@ -40,4 +40,10 @@ public class JobSearchRequest extends PageRequestDto {
 
     /** Domain nguồn, ví dụ itviec.com. */
     private String sources;
+
+    /** Khung bản đồ đang nhìn: minLon,minLat,maxLon,maxLat (thứ tự của Leaflet toBBoxString). */
+    private String bbox;
+
+    /** Một ghim trên bản đồ: w:<mã phường> hoặc p:<mã tỉnh>. */
+    private String place;
 }
