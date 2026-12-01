@@ -7,6 +7,7 @@ import java.util.UUID;
 public record JobSearchDocument(
         UUID id,
         String title,
+        String titleKey,
         String description,
         String benefits,
         UUID companyId,

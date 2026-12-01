@@ -7,9 +7,8 @@ import com.jobbeacon.dto.response.CategoryResponse;
 import com.jobbeacon.dto.response.CompanyResponse;
 import com.jobbeacon.dto.response.JobDetailResponse;
 import com.jobbeacon.dto.response.JobSourceResponse;
-import com.jobbeacon.dto.response.JobSummaryResponse;
 import com.jobbeacon.dto.response.SkillResponse;
-import com.jobbeacon.dto.response.PageResponse;
+import com.jobbeacon.dto.response.JobSearchPageResponse;
 import com.jobbeacon.dto.response.ResponseGeneral;
 import com.jobbeacon.entity.Category;
 import com.jobbeacon.entity.Company;
@@ -373,9 +372,9 @@ public class JobServiceImpl implements JobService {
     }
 
     @Override
-    public ResponseGeneral<PageResponse<JobSummaryResponse>> searchJobs(JobSearchRequest req) {
+    public ResponseGeneral<JobSearchPageResponse> searchJobs(JobSearchRequest req) {
         log.info(
-                "[searchJobs] keyword={} location={} locations={} categories={} skills={} salary={}-{} experience={} employment={} postedWithin={} sources={} sort={}",
+                "[searchJobs] keyword={} location={} locations={} categories={} skills={} salary={}-{} experience={} employment={} postedWithin={} sources={} sort={} exact={}",
                 req.getKeyword(),
                 req.getLocation(),
                 req.getLocations(),
@@ -387,7 +386,8 @@ public class JobServiceImpl implements JobService {
                 req.getEmploymentTypes(),
                 req.getPostedWithin(),
                 req.getSources(),
-                req.getSortBy()
+                req.getSortBy(),
+                req.getExact()
         );
         req.setCategories(expandCategoryFilter(req.getCategories()));
         return ResponseGeneral.ofSuccess("success", jobElasticsearchRepository.search(req));

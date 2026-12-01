@@ -39,7 +39,9 @@ public class SearchFilterValues {
     public static final String SORT_RELEVANCE = "relevance";
     public static final String SORT_POSTED_DATE = "posted_date";
     public static final String SORT_MAX_SALARY = "max_salary";
-    public static final List<String> SORT_BY = List.of(SORT_RELEVANCE, SORT_POSTED_DATE, SORT_MAX_SALARY);
+    public static final String SORT_SALARY_ASC = "salary_asc";
+    public static final List<String> SORT_BY =
+            List.of(SORT_RELEVANCE, SORT_POSTED_DATE, SORT_MAX_SALARY, SORT_SALARY_ASC);
 
     private static final Snapshot EMPTY = new Snapshot(List.of(), List.of(), List.of(), 0L);
 
