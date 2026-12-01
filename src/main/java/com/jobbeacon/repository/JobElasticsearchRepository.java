@@ -45,6 +45,8 @@ public class JobElasticsearchRepository {
 
     private static final Map<String, Float> FUZZY_FIELDS = orderedFuzzyFields();
     private static final String TEXT_ANALYZER = "vi_text";
+    /** Words of a keyword searched in any order may have at most this many other words between them. */
+    private static final int UNORDERED_MAX_GAPS = 1;
     private static final Pattern EDGE_PUNCTUATION = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
     /** Sort values: salary high to low, and low to high. */
     private static final String SORT_SALARY_DESC = "max_salary";
@@ -82,16 +84,31 @@ public class JobElasticsearchRepository {
         String sortBy = sortField(request.getSortBy(), keyword);
 
         try {
-            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, page, size, false);
+            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, page, size, KeywordMode.EXACT);
             List<JobSummaryResponse> content = toSummaries(response);
             int total = total(response, content);
             if (total > 0 || keyword.isEmpty() || Boolean.TRUE.equals(request.getExact())) {
                 return JobSearchPageResponse.exact(content, total);
             }
 
+            if (fuzzyTerms(keyword).size() > 1) {
+                // Same words in another order ("lập trình viên java" vs "Java Developer"); not a correction.
+                try {
+                    SearchResponse<JsonData> unorderedResponse =
+                            runSearch(request, keyword, sortBy, page, size, KeywordMode.UNORDERED);
+                    List<JobSummaryResponse> unorderedContent = toSummaries(unorderedResponse);
+                    int unorderedTotal = total(unorderedResponse, unorderedContent);
+                    if (unorderedTotal > 0) {
+                        return JobSearchPageResponse.exact(unorderedContent, unorderedTotal);
+                    }
+                } catch (IOException | ElasticsearchException exception) {
+                    log.warn("(search) unordered fallback failed, trying fuzzy", exception);
+                }
+            }
+
             SearchResponse<JsonData> fuzzyResponse;
             try {
-                fuzzyResponse = runSearch(request, keyword, sortBy, page, size, true);
+                fuzzyResponse = runSearch(request, keyword, sortBy, page, size, KeywordMode.FUZZY);
             } catch (IOException | ElasticsearchException exception) {
                 // The exact search worked; an empty page beats an error for a fallback that failed.
                 log.warn("(search) fuzzy fallback failed, returning the exact result", exception);
@@ -112,14 +129,15 @@ public class JobElasticsearchRepository {
     }
 
     private SearchResponse<JsonData> runSearch(JobSearchRequest request, String keyword, String sortBy,
-                                               int page, int size, boolean fuzzy) throws IOException {
+                                               int page, int size, KeywordMode mode) throws IOException {
+        boolean fuzzy = mode == KeywordMode.FUZZY;
         return elasticsearchClient.search(search -> {
             search.index(properties.getIndex())
                     .from(page * size)
                     .size(size)
                     .trackTotalHits(total -> total.enabled(true))
                     .query(query -> query.bool(bool -> {
-                        applyKeyword(bool, keyword, fuzzy);
+                        applyKeyword(bool, keyword, mode);
                         return applyFilters(bool, request);
                     }));
             if (fuzzy) {
@@ -174,6 +192,8 @@ public class JobElasticsearchRepository {
         }
         return fragments;
     }
+
+    private enum KeywordMode { EXACT, UNORDERED, FUZZY }
 
     /** Titles to search for; a job counts when it has every word of one of them. */
     public record TitleQuery(String title, float boost) {
@@ -236,10 +256,17 @@ public class JobElasticsearchRepository {
         );
     }
 
-    private void applyKeyword(BoolQuery.Builder bool, String keyword, boolean fuzzy) {
+    private void applyKeyword(BoolQuery.Builder bool, String keyword, KeywordMode mode) {
         if (keyword.isEmpty()) {
             bool.must(must -> must.matchAll(match -> match));
-        } else if (fuzzy) {
+        } else if (mode == KeywordMode.UNORDERED) {
+            // Every word in one title or one skill name, any order, at most one word apart: "lập trình viên
+            // java" finds "Java Developer" (the fields' search analyzer expands synonyms), while "toan ke" does
+            // not join the scattered "Thiết kế nội thất toàn quốc" the way a plain And match would.
+            bool.must(must -> must.disMax(disMax -> disMax
+                    .queries(query -> unorderedWords(query, "title", 3f, keyword))
+                    .queries(query -> unorderedWords(query, "skills.name", 2f, keyword))));
+        } else if (mode == KeywordMode.FUZZY) {
             // Fallback when the exact query finds nothing: tolerate typos in the fields people search by.
             // A non-zero prefix keeps "java" from matching "lava".
             List<String> terms = fuzzyTerms(keyword);
@@ -292,6 +319,13 @@ public class JobElasticsearchRepository {
                 .field(field)
                 .boost(boost)
                 .allOf(allOf -> allOf.intervals(rules).ordered(true).maxGaps(0)));
+    }
+
+    private ObjectBuilder<Query> unorderedWords(Query.Builder query, String field, float boost, String keyword) {
+        return query.intervals(intervals -> intervals
+                .field(field)
+                .boost(boost)
+                .match(match -> match.query(keyword).ordered(false).maxGaps(UNORDERED_MAX_GAPS)));
     }
 
     private List<String> fuzzyTerms(String keyword) {

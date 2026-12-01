@@ -52,14 +52,38 @@ public final class KeywordPhraseExtractor {
      * prefix.
      */
     public static List<TitleSuggestion> extract(List<String> titles, String query, boolean fuzzy, int size) {
+        return extract(titles, query, List.of(), fuzzy, size);
+    }
+
+    /**
+     * Like {@link #extract(List, String, boolean, int)}, but phrases may also be built around one of {@code synonyms}
+     * (whole words, no typo, no prefix): starting at it, or ending at it with up to {@value #MAX_WORDS} words in all
+     * since English titles put the head noun last. "lap trinh vien" with synonym "developer" thus yields "Developer",
+     * "Java Developer", "Backend Developer". Labels keep the wording of the titles.
+     */
+    public static List<TitleSuggestion> extract(List<String> titles, String query, List<String> synonyms,
+                                                boolean fuzzy, int size) {
         List<String> typed = words(query);
         if (typed.isEmpty() || titles == null || size <= 0) {
             return List.of();
         }
+        List<List<String>> alternatives = new ArrayList<>();
+        if (synonyms != null) {
+            for (String synonym : synonyms) {
+                List<String> words = words(synonym);
+                if (!words.isEmpty() && !words.equals(typed) && !alternatives.contains(words)) {
+                    alternatives.add(words);
+                }
+            }
+        }
         Map<String, Group> groups = new LinkedHashMap<>();
         for (int t = 0; t < titles.size(); t++) {
             for (List<Token> segment : segments(titles.get(t))) {
-                collect(segment, typed, fuzzy, t, groups);
+                collect(segment, typed, fuzzy, true, t, groups);
+                for (List<String> alternative : alternatives) {
+                    collect(segment, alternative, false, false, t, groups);
+                    collectEndingAt(segment, alternative, t, groups);
+                }
             }
         }
         List<Group> all = new ArrayList<>(groups.values());
@@ -164,10 +188,10 @@ public final class KeywordPhraseExtractor {
         return dropped;
     }
 
-    private static void collect(List<Token> segment, List<String> typed, boolean fuzzy, int title,
+    private static void collect(List<Token> segment, List<String> typed, boolean fuzzy, boolean prefix, int title,
                                 Map<String, Group> groups) {
         for (int start = 0; start + typed.size() <= segment.size(); start++) {
-            if (!matchesAt(segment, start, typed, fuzzy)) {
+            if (!matchesAt(segment, start, typed, fuzzy, prefix)) {
                 continue;
             }
             int longest = Math.min(segment.size() - start, Math.max(MAX_WORDS, typed.size()));
@@ -183,13 +207,33 @@ public final class KeywordPhraseExtractor {
         }
     }
 
-    private static boolean matchesAt(List<Token> segment, int start, List<String> typed, boolean fuzzy) {
+    /** Phrases ending at an exact match of {@code words}, extended to the left within the segment. */
+    private static void collectEndingAt(List<Token> segment, List<String> words, int title, Map<String, Group> groups) {
+        for (int start = 0; start + words.size() <= segment.size(); start++) {
+            if (!matchesAt(segment, start, words, false, false)) {
+                continue;
+            }
+            int end = start + words.size();
+            for (int from = start - 1; from >= 0 && end - from <= MAX_WORDS; from--) {
+                List<Token> phrase = segment.subList(from, end);
+                if (STOP_WORDS.contains(phrase.get(0).folded)) {
+                    break;
+                }
+                String key = join(phrase);
+                int length = phrase.size();
+                groups.computeIfAbsent(key, k -> new Group(k, length)).add(title, phrase);
+            }
+        }
+    }
+
+    private static boolean matchesAt(List<Token> segment, int start, List<String> typed, boolean fuzzy,
+                                     boolean prefix) {
         int last = typed.size() - 1;
         for (int j = 0; j <= last; j++) {
             String word = segment.get(start + j).folded;
             String query = typed.get(j);
             boolean match = word.equals(query)
-                    || (j == last && word.startsWith(query))
+                    || (prefix && j == last && word.startsWith(query))
                     || (fuzzy && typo(query, word));
             if (!match) {
                 return false;

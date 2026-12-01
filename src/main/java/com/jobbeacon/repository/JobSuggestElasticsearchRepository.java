@@ -16,9 +16,10 @@ import com.jobbeacon.dto.response.CompanySuggestion;
 import com.jobbeacon.dto.response.TitleSuggestion;
 import com.jobbeacon.search.ElasticsearchProperties;
 import com.jobbeacon.search.KeywordPhraseExtractor;
+import com.jobbeacon.search.SearchSynonyms;
 import com.jobbeacon.utils.dedup.TextNormalizer;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
 import java.io.IOException;
@@ -36,7 +37,6 @@ import java.util.UUID;
  */
 @Slf4j
 @Repository
-@RequiredArgsConstructor
 public class JobSuggestElasticsearchRepository {
 
     private static final String TEXT_ANALYZER = "vi_text";
@@ -47,9 +47,24 @@ public class JobSuggestElasticsearchRepository {
 
     private final ElasticsearchClient elasticsearchClient;
     private final ElasticsearchProperties properties;
+    private final SearchSynonyms synonyms;
+
+    @Autowired
+    public JobSuggestElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties,
+                                             SearchSynonyms synonyms) {
+        this.elasticsearchClient = elasticsearchClient;
+        this.properties = properties;
+        this.synonyms = synonyms;
+    }
+
+    /** Without job-title synonyms. */
+    public JobSuggestElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties) {
+        this(elasticsearchClient, properties, SearchSynonyms.none());
+    }
 
     /**
-     * Keyword phrases from titles matching {@code q} as typed. When nothing matches, retries allowing a typo in every
+     * Keyword phrases from titles matching {@code q} as typed, or one of its job-title synonyms as whole words ("lap
+     * trinh vien" also finds "Java Developer"). When nothing matches, retries {@code q} alone allowing a typo in every
      * word, and phrases then follow the corrected spelling.
      */
     public List<TitleSuggestion> suggestTitles(String q, int size) {
@@ -58,17 +73,19 @@ public class JobSuggestElasticsearchRepository {
             return List.of();
         }
         try {
-            List<TitleSuggestion> titles = titles(phrasePrefix("title.suggest", words), q, false, size);
+            List<String> expansions = synonyms.expand(q);
+            List<TitleSuggestion> titles = titles(withSynonyms(phrasePrefix("title.suggest", words), expansions), q,
+                    expansions, false, size);
             if (!titles.isEmpty()) {
                 return titles;
             }
             try {
-                return titles(fuzzyPhrase("title", words, true), q, true, size);
+                return titles(fuzzyPhrase("title", words, true), q, List.of(), true, size);
             } catch (IOException | ElasticsearchException exception) {
                 // An interval prefix fails once it expands to more than 128 indexed words; retry with typos only.
                 log.info("(suggestTitles) fuzzy prefix failed for q={}, retrying without prefix: {}", q,
                         exception.getMessage());
-                return titles(fuzzyPhrase("title", words, false), q, true, size);
+                return titles(fuzzyPhrase("title", words, false), q, List.of(), true, size);
             }
         } catch (IOException | ElasticsearchException | IllegalStateException exception) {
             log.warn("(suggestTitles) Elasticsearch failed for q={}: {}", q, exception.getMessage());
@@ -103,7 +120,8 @@ public class JobSuggestElasticsearchRepository {
     }
 
     /** Keyword phrases (not whole titles) from up to {@value #TITLE_HITS} best-matching titles. */
-    private List<TitleSuggestion> titles(Query query, String q, boolean fuzzy, int size) throws IOException {
+    private List<TitleSuggestion> titles(Query query, String q, List<String> expansions, boolean fuzzy, int size)
+            throws IOException {
         SearchResponse<Map> response = elasticsearchClient.search(search -> search
                 .index(properties.getIndex())
                 .size(TITLE_HITS)
@@ -116,7 +134,27 @@ public class JobSuggestElasticsearchRepository {
                 titles.add(title);
             }
         }
-        return KeywordPhraseExtractor.extract(titles, q, fuzzy, size);
+        return KeywordPhraseExtractor.extract(titles, q, expansions, fuzzy, size);
+    }
+
+    /**
+     * {@code typed} or any synonym as a whole phrase. Synonyms go to {@code title.suggest}, analyzed with plain
+     * {@code vi_text}, so they are not expanded again by the {@code title} search analyzer.
+     */
+    private static Query withSynonyms(Query typed, List<String> expansions) {
+        if (expansions.isEmpty()) {
+            return typed;
+        }
+        return Query.of(query -> query.bool(bool -> {
+            // The typed words rank first among the best-matching titles.
+            bool.should(should -> should.constantScore(score -> score.filter(typed).boost(2f)));
+            for (String synonym : expansions) {
+                bool.should(should -> should.constantScore(score -> score
+                        .filter(filter -> filter.matchPhrase(match -> match.field("title.suggest").query(synonym)))
+                        .boost(1f)));
+            }
+            return bool.minimumShouldMatch("1");
+        }));
     }
 
     private SearchResponse<Void> search(Query query, Aggregation groups) throws IOException {
