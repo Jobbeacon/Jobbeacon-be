@@ -49,6 +49,8 @@ public class ChatStreamAggregator {
 
     private GenerateContentResponsePromptFeedback promptFeedback;
 
+    private String modelVersion;
+
     public ChatStreamAggregator(Consumer<String> onText) {
         this.onText = Objects.requireNonNull(onText, "onText");
     }
@@ -64,6 +66,7 @@ public class ChatStreamAggregator {
         chunkCount++;
         chunk.usageMetadata().ifPresent(usage -> usageMetadata = usage);
         chunk.promptFeedback().ifPresent(feedback -> promptFeedback = feedback);
+        chunk.modelVersion().filter(version -> !version.isBlank()).ifPresent(version -> modelVersion = version);
 
         Optional<Candidate> candidate = chunk.candidates()
                 .filter(candidates -> !candidates.isEmpty())
@@ -151,6 +154,11 @@ public class ChatStreamAggregator {
 
     public Optional<GenerateContentResponsePromptFeedback> promptFeedback() {
         return Optional.ofNullable(promptFeedback);
+    }
+
+    /** Model that produced the round, as Gemini reports it. */
+    public Optional<String> modelVersion() {
+        return Optional.ofNullable(modelVersion);
     }
 
     public int chunkCount() {

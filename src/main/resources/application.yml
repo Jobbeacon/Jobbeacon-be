@@ -75,6 +75,17 @@ app:
       queue: job-posting.parsed
     events:
       exchange: ${EVENTS_EXCHANGE:jobbeacon.events}
+    recrawl-request:
+      exchange: ${RECRAWL_REQUEST_EXCHANGE:recrawl-request}
+      queue: ${RECRAWL_REQUEST_QUEUE:recrawl-request.queue}
+      routing-key: ${RECRAWL_REQUEST_ROUTING_KEY:recrawl-request}
+    job-removed:
+      queue: ${JOB_REMOVED_QUEUE:job-removed.queue}
+  recrawl:
+    # Nightly batch that asks the crawler to re-fetch every posting on file that is due; needs the recrawl exchange
+    # and the crawler's RecrawlRequestListener deployed together with it. See com.jobbeacon.recrawl.RecrawlScheduler.
+    enabled: ${RECRAWL_ENABLED:false}
+    cron: ${RECRAWL_CRON:0 0 0 * * *}
   admin:
     # Emails promoted to ADMIN when they sign in (comma separated). Used to bootstrap the first admin.
     emails: ${APP_ADMIN_EMAILS:}
@@ -106,6 +117,13 @@ app:
       max-retries: ${CHAT_RETRY_MAX_RETRIES:1}
       initial-delay-ms: ${CHAT_RETRY_INITIAL_DELAY_MS:500}
       multiplier: ${CHAT_RETRY_MULTIPLIER:2.0}
+    # Messages per user per day (Vietnam time); 0 = no limit.
+    daily-limit: ${CHAT_DAILY_LIMIT:100}
+    # One row per turn in chat_turn_log for admin statistics; no message text is stored.
+    log:
+      enabled: ${CHAT_LOG_ENABLED:true}
+      retention: ${CHAT_LOG_RETENTION:180d}
+      max-pending: ${CHAT_LOG_MAX_PENDING:200}
     search:
       default-size: ${CHAT_SEARCH_DEFAULT_SIZE:6}
       max-size: ${CHAT_SEARCH_MAX_SIZE:10}
@@ -162,6 +180,11 @@ server:
   forward-headers-strategy: framework
 
 management:
+  metrics:
+    distribution:
+      # Latency buckets so Grafana can show p50/p95/p99 (dashboard "Chi tiết service").
+      percentiles-histogram:
+        http.server.requests: true
   endpoints:
     web:
       exposure:

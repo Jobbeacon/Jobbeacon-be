@@ -1,6 +1,7 @@
 package com.jobbeacon.service.impl;
 
 import com.jobbeacon.dto.message.JobPostingMessage;
+import com.jobbeacon.dto.message.JobRemovedMessage;
 import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.CategoryResponse;
 import com.jobbeacon.dto.response.CompanyResponse;
@@ -22,6 +23,7 @@ import com.jobbeacon.repository.CompanyRepository;
 import com.jobbeacon.repository.JobLocationRepository;
 import com.jobbeacon.repository.JobElasticsearchRepository;
 import com.jobbeacon.graph.GraphSyncOutboxService;
+import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobRepository;
 import com.jobbeacon.repository.JobSourceMappingRepository;
 import com.jobbeacon.repository.JobSourceRepository;
@@ -42,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -79,6 +82,7 @@ public class JobServiceImpl implements JobService {
     private final JobElasticsearchRepository jobElasticsearchRepository;
     private final CategoryRepository categoryRepository;
     private final JobDeduplicationService jobDeduplicationService;
+    private final BackoffEngine backoffEngine;
 
     @Override
     @Transactional
@@ -176,9 +180,17 @@ public class JobServiceImpl implements JobService {
             }
         }
 
+        Instant now = Instant.now();
+        Instant lastChangedAt = crawledAt != null ? crawledAt : now;
+        LocalDate nextRecrawlAt = backoffEngine.nextRecrawlDate(job.getExpiredDate(), lastChangedAt, now);
         if (!isNew) {
             known.setJobUrl(message.getUrl());
             known.setCrawledAt(crawledAt);
+            // This message is itself the evidence of a change (new discovery or a hash diff from a recrawl): the
+            // posting counts as current again even if a recrawl had previously confirmed it gone.
+            known.setLastChangedAt(lastChangedAt);
+            known.setConfirmedRemovedAt(null);
+            known.setNextRecrawlAt(nextRecrawlAt);
             jobSearchOutboxService.updated(job, jobLocations);
         } else {
             if (jobSource != null) {
@@ -188,6 +200,8 @@ public class JobServiceImpl implements JobService {
                 mapping.setJobUrl(message.getUrl());
                 mapping.setSourceJobKey(sourceJobKey);
                 mapping.setCrawledAt(crawledAt);
+                mapping.setLastChangedAt(lastChangedAt);
+                mapping.setNextRecrawlAt(nextRecrawlAt);
                 // Cascade from Job persists this row. Saving it here as well calls merge()
                 // because the embedded id is already non-null, then the collection flush
                 // persists a second instance with the same id.
@@ -225,12 +239,16 @@ public class JobServiceImpl implements JobService {
         Job job = duplicate.get();
 
         // Only the source list of the existing job changes; its columns and fingerprint stay as they are.
+        Instant crawledAt = toInstant(message.getCrawledAt());
+        Instant lastChangedAt = crawledAt != null ? crawledAt : Instant.now();
         JobSourceMapping mapping = new JobSourceMapping();
         mapping.setJob(job);
         mapping.setSource(jobSource);
         mapping.setJobUrl(message.getUrl());
         mapping.setSourceJobKey(sourceJobKey);
-        mapping.setCrawledAt(toInstant(message.getCrawledAt()));
+        mapping.setCrawledAt(crawledAt);
+        mapping.setLastChangedAt(lastChangedAt);
+        mapping.setNextRecrawlAt(backoffEngine.nextRecrawlDate(job.getExpiredDate(), lastChangedAt, Instant.now()));
         // Persisted by cascade from Job on flush, see processJobPostingMessage.
         job.getJobSourceMappings().add(mapping);
         jobSearchOutboxService.updated(job, jobLocationRepository.findByJobId(job.getId()));
@@ -238,6 +256,42 @@ public class JobServiceImpl implements JobService {
         log.info("(tryMergeDuplicate) merged into jobId: {}, source: {}, url: {}",
                 job.getId(), jobSource.getDomain(), message.getUrl());
         return true;
+    }
+
+    @Override
+    @Transactional
+    public void processJobRemoved(JobRemovedMessage message) {
+        String domain = UrlUtils.extractDomain(message.getUrl());
+        String sourceJobKey = domain == null ? null : SourceJobKeys.from(message.getUrl());
+        if (domain == null || sourceJobKey == null) {
+            return;
+        }
+        JobSource jobSource = jobSourceRepository.findByDomainIgnoreCase(domain).orElse(null);
+        JobSourceMapping mapping = jobSource == null
+                ? null
+                : jobSourceMappingRepository.findBySourceJobKey(jobSource.getId(), sourceJobKey).orElse(null);
+        if (mapping == null) {
+            log.warn("(processJobRemoved) no known posting for url: {}", message.getUrl());
+            return;
+        }
+
+        Instant removedAt = toInstant(message.getRemovedAt());
+        Instant now = removedAt != null ? removedAt : Instant.now();
+        mapping.setConfirmedRemovedAt(now);
+        mapping.setNextRecrawlAt(null);
+        jobSourceMappingRepository.save(mapping);
+
+        // A job merged from several sites stays visible as long as at least one of them still has it.
+        Job job = mapping.getJob();
+        boolean stillLiveElsewhere = job.getJobSourceMappings().stream()
+                .anyMatch(other -> !other.getId().equals(mapping.getId()) && other.getConfirmedRemovedAt() == null);
+        if (!stillLiveElsewhere && (job.getExpiredDate() == null || job.getExpiredDate().isAfter(now))) {
+            job.setExpiredDate(now);
+            jobRepository.save(job);
+            jobSearchOutboxService.updated(job, jobLocationRepository.findByJobId(job.getId()));
+            graphSyncOutboxService.jobChanged(job.getId());
+        }
+        log.info("(processJobRemoved) confirmed removed url: {}", message.getUrl());
     }
 
     private Company resolveCompany(JobPostingMessage message) {

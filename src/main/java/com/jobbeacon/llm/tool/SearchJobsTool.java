@@ -183,6 +183,22 @@ public class SearchJobsTool implements LlmTool {
         }
     }
 
+    @Override
+    public List<Map<String, Object>> jobCards(Map<String, Object> result) {
+        if (!(result.get("jobs") instanceof List<?> jobs)) {
+            return List.of();
+        }
+        List<Map<String, Object>> cards = new ArrayList<>(jobs.size());
+        for (Object job : jobs) {
+            if (job instanceof Map<?, ?> map) {
+                Map<String, Object> card = new LinkedHashMap<>();
+                map.forEach((key, value) -> card.put(String.valueOf(key), value));
+                cards.add(card);
+            }
+        }
+        return cards;
+    }
+
     private Map<String, Object> toItem(JobSummaryResponse job) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", LlmToolArgs.id(job.id()));

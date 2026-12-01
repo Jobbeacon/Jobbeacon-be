@@ -40,6 +40,38 @@ Mỗi dòng `job_source_mapping` là một lần ghi nhận (cùng tin ở 2 ngu
 
 `daily` đủ `days` ngày (kể cả ngày 0 bản ghi), `monthly` 6 tháng gần nhất, `recent` 12 dòng mới nhất, `quiet_sources` = nguồn chưa có ghi nhận hôm nay.
 
+## Thống kê Agent (chatbot)
+
+`GET /api/v1/admin/chat-stats?days=30` (1–366)
+
+Đọc `chat_turn_log` / `chat_tool_call_log`: một dòng cho mỗi tin nhắn gửi tới chatbot. Không có nội dung tin nhắn hay câu trả lời. Ngày theo giờ `Asia/Ho_Chi_Minh`.
+
+```json
+{
+  "today": "2026-11-29",
+  "days": 30,
+  "summary": {
+    "turns": 420, "users": 57, "failed_turns": 9, "tool_calls": 610,
+    "avg_latency_ms": 4200, "p95_latency_ms": 9800,
+    "prompt_tokens": 1250000, "output_tokens": 98000,
+    "ungrounded_links": 4, "turns_with_ungrounded_links": 3
+  },
+  "outcomes": { "ok": 400, "fallback": 6, "error": 3, "cancelled": 8, "limited": 3 },
+  "daily": [{ "date": "2026-10-31", "turns": 12, "users": 5, "failed_turns": 0 }],
+  "tools": [{ "name": "search_jobs", "calls": 480, "failures": 2, "zero_results": 37 }],
+  "models": [{ "model": "gemini-3.5-flash-lite", "turns": 380, "avg_latency_ms": 4100, "avg_prompt_tokens": 2900, "avg_output_tokens": 230 }],
+  "search_filters": {
+    "provinces": [{ "value": "Hà Nội", "count": 120 }],
+    "categories": [], "skills": [], "keywords": []
+  },
+  "zero_result_searches": [{ "filters": { "keywords": "Thợ lặn", "province": ["Cà Mau"] }, "count": 4, "last_at": "..." }]
+}
+```
+
+- `failed_turns`: outcome `error` hoặc `fallback`. `limited` là tin bị chặn do `CHAT_DAILY_LIMIT` (không gọi Gemini, không tính vào độ trễ).
+- `ungrounded_links`: link bị bỏ khỏi câu trả lời vì không có trong kết quả tool (id job bịa, URL ngoài).
+- `daily` đủ `days` ngày (kể cả ngày 0 lượt). `search_filters` top 10 mỗi loại, chỉ tính lần tìm mới (page ≤ 1) của `search_jobs`, gộp không phân biệt hoa thường. `zero_result_searches` top 20, gộp theo tham số đã bỏ `page`/`size`/`sortBy`. Key trong `outcomes` và `filters` là dữ liệu, không đổi sang camelCase ở FE.
+
 ## Việc làm
 
 `GET /api/v1/admin/jobs/stats` → `{ "total": 0, "open": 0, "expired": 0, "crawled_today": 0 }`

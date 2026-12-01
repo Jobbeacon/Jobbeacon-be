@@ -1,6 +1,7 @@
 package com.jobbeacon.service;
 
 import com.jobbeacon.dto.message.JobPostingMessage;
+import com.jobbeacon.dto.message.JobRemovedMessage;
 
 import com.jobbeacon.dto.request.JobSearchRequest;
 import com.jobbeacon.dto.response.JobDetailResponse;
@@ -15,6 +16,7 @@ import java.util.UUID;
 public interface JobService {
     void processJobPostingMessage(JobPostingMessage message);
     boolean tryMergeDuplicate(JobPostingMessage message);
+    void processJobRemoved(JobRemovedMessage message);
     ResponseGeneral<JobSearchPageResponse> searchJobs(JobSearchRequest jobSearchRequest);
     ResponseGeneral<JobDetailResponse> getJobDetail(UUID jobId);
 

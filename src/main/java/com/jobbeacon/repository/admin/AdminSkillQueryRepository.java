@@ -35,13 +35,20 @@ public class AdminSkillQueryRepository {
   private record Row(UUID id, String name, long jobCount, long cvCount) {
   }
 
+  /**
+   * Joins the distinct skill ids instead of {@code count(*) filter (where not exists ...)}: inside an aggregate FILTER
+   * Postgres cannot turn NOT EXISTS into an anti-join and re-runs it per skill, and job_skill_mapping has no index
+   * leading with skill_id, so that was a full scan per skill (skills x mappings, ~8 s on production data).
+   */
   public AdminSkillStatsResponse stats(Instant recentSince) {
     return jdbc.queryForObject("""
         select count(*) as total,
                count(*) filter (where %s) as recent,
-               count(*) filter (where not exists (select 1 from skill_alias a where a.skill_id = s.id)) as without_alias,
-               count(*) filter (where not exists (select 1 from job_skill_mapping m where m.skill_id = s.id)) as unused
+               count(*) filter (where a.skill_id is null) as without_alias,
+               count(*) filter (where m.skill_id is null) as unused
         from skill s
+        left join (select distinct skill_id from skill_alias) a on a.skill_id = s.id
+        left join (select distinct skill_id from job_skill_mapping) m on m.skill_id = s.id
         """.formatted(RECENT), new MapSqlParameterSource("recentBound", UuidUtils.v7LowerBound(recentSince)),
         (rs, i) -> new AdminSkillStatsResponse(
             rs.getLong("total"), rs.getLong("recent"), rs.getLong("without_alias"), rs.getLong("unused")));

@@ -77,14 +77,22 @@ public class JobElasticsearchRepository {
         this.usdVndRate = usdVndRate;
     }
 
+    /** index.max_result_window set by Jobbeacon-sync (JobsIndex): from + size must not exceed it. */
+    static final int MAX_RESULT_WINDOW = 100_000;
+
     public JobSearchPageResponse search(JobSearchRequest request) {
         int page = Math.max(request.getPage() - 1, 0);
-        int size = request.getSize() > 0 ? request.getSize() : 10;
+        int requestedSize = request.getSize() > 0 ? request.getSize() : 10;
+        long requestedFrom = (long) page * requestedSize;
+        // Past the window Elasticsearch rejects the query: ask only for hits inside it
+        // (size 0 still returns the total), so deep pages come back empty instead of 500.
+        int from = (int) Math.min(requestedFrom, MAX_RESULT_WINDOW);
+        int size = (int) Math.max(Math.min(requestedSize, MAX_RESULT_WINDOW - requestedFrom), 0);
         String keyword = text(request.getKeyword());
         String sortBy = sortField(request.getSortBy(), keyword);
 
         try {
-            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, page, size, KeywordMode.EXACT);
+            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, from, size, KeywordMode.EXACT);
             List<JobSummaryResponse> content = toSummaries(response);
             int total = total(response, content);
             if (total > 0 || keyword.isEmpty() || Boolean.TRUE.equals(request.getExact())) {
@@ -95,7 +103,7 @@ public class JobElasticsearchRepository {
                 // Same words in another order ("lập trình viên java" vs "Java Developer"); not a correction.
                 try {
                     SearchResponse<JsonData> unorderedResponse =
-                            runSearch(request, keyword, sortBy, page, size, KeywordMode.UNORDERED);
+                            runSearch(request, keyword, sortBy, from, size, KeywordMode.UNORDERED);
                     List<JobSummaryResponse> unorderedContent = toSummaries(unorderedResponse);
                     int unorderedTotal = total(unorderedResponse, unorderedContent);
                     if (unorderedTotal > 0) {
@@ -108,7 +116,7 @@ public class JobElasticsearchRepository {
 
             SearchResponse<JsonData> fuzzyResponse;
             try {
-                fuzzyResponse = runSearch(request, keyword, sortBy, page, size, KeywordMode.FUZZY);
+                fuzzyResponse = runSearch(request, keyword, sortBy, from, size, KeywordMode.FUZZY);
             } catch (IOException | ElasticsearchException exception) {
                 // The exact search worked; an empty page beats an error for a fallback that failed.
                 log.warn("(search) fuzzy fallback failed, returning the exact result", exception);
@@ -129,11 +137,11 @@ public class JobElasticsearchRepository {
     }
 
     private SearchResponse<JsonData> runSearch(JobSearchRequest request, String keyword, String sortBy,
-                                               int page, int size, KeywordMode mode) throws IOException {
+                                               int from, int size, KeywordMode mode) throws IOException {
         boolean fuzzy = mode == KeywordMode.FUZZY;
         return elasticsearchClient.search(search -> {
             search.index(properties.getIndex())
-                    .from(page * size)
+                    .from(from)
                     .size(size)
                     .trackTotalHits(total -> total.enabled(true))
                     .query(query -> query.bool(bool -> {
