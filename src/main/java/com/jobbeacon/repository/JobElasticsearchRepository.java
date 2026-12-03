@@ -136,10 +136,40 @@ public class JobElasticsearchRepository {
             }
             String didYouMean = FuzzyCorrection.correct(keyword, highlightFragments(fuzzyResponse));
             log.info("(search) fuzzy fallback total={} didYouMean={}", fuzzyTotal, didYouMean);
+            JobSearchPageResponse corrected = searchCorrected(request, didYouMean, sortBy, from, size);
+            if (corrected != null) {
+                return corrected;
+            }
             return new JobSearchPageResponse(fuzzyContent, fuzzyTotal, true, didYouMean);
         } catch (IOException | ElasticsearchException exception) {
             log.error("Job search failed because Elasticsearch is unavailable", exception);
             throw new InternalServerError("search_unavailable", "search_unavailable", null);
+        }
+    }
+
+    /**
+     * The fuzzy query skips synonyms and descriptions, so it finds far fewer jobs than the keyword it suggests
+     * ("lap trih vien" 18, "lập trình viên" 239). Shows what the suggested keyword finds, still marked fuzzy;
+     * null keeps the fuzzy result (no correction, nothing found, or the search failed).
+     */
+    private JobSearchPageResponse searchCorrected(JobSearchRequest request, String didYouMean, String sortBy,
+                                                  int from, int size) {
+        String corrected = text(didYouMean);
+        if (corrected.isEmpty()) {
+            return null;
+        }
+        try {
+            SearchResponse<JsonData> response = runSearch(request, corrected, sortBy, from, size, KeywordMode.EXACT);
+            List<JobSummaryResponse> content = toSummaries(response);
+            int total = total(response, content);
+            if (total == 0) {
+                return null;
+            }
+            log.info("(search) corrected keyword={} total={}", corrected, total);
+            return new JobSearchPageResponse(content, total, true, didYouMean);
+        } catch (IOException | ElasticsearchException exception) {
+            log.warn("(search) search for the corrected keyword failed, returning the fuzzy result", exception);
+            return null;
         }
     }
 

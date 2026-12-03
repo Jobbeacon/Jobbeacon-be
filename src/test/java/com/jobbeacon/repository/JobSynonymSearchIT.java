@@ -135,6 +135,25 @@ class JobSynonymSearchIT {
     report("lap trinh vien", result);
   }
 
+  /** A typo shows the same jobs as the keyword it is corrected to, synonyms included. */
+  @Test
+  void typoGivesTheJobsOfTheCorrectedKeyword() throws IOException {
+    // The fuzzy query has no synonyms: it needs a title with the Vietnamese words to suggest a correction.
+    UUID vietnameseTitle = job("Lập trình viên Python", "Xây dựng công cụ nội bộ.", List.of("Python"),
+        25_000_000L, 13);
+    client.indices().refresh(refresh -> refresh.index(INDEX));
+
+    JobSearchPageResponse typo = repository.search(request("lap trih vien"));
+    JobSearchPageResponse right = repository.search(request("lap trinh vien"));
+    report("lap trih vien", typo);
+
+    assertThat(typo.isFuzzy()).isTrue();
+    assertThat(TextNormalizer.fold(typo.getDidYouMean())).isEqualTo("lap trinh vien");
+    assertThat(ids(typo)).containsExactlyElementsOf(ids(right))
+        .contains(vietnameseTitle, javaDeveloper, backendDeveloper, phpProgrammer);
+    assertThat(typo.getAmount()).isEqualTo(right.getAmount());
+  }
+
   /** Vietnamese puts the modifier after the head noun, English before; the unordered branch bridges it. */
   @Test
   void synonymMatchesInAnyWordOrder() {
