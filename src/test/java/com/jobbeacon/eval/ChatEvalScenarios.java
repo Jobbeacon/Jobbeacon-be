@@ -59,6 +59,9 @@ final class ChatEvalScenarios {
           .allMatch(turn -> !turn.reply().isBlank() && !turn.reply().startsWith(FALLBACK_PREFIX))));
       all.add(new Check("không bịa link", turns -> turns.stream()
           .allMatch(turn -> turn.log() == null || turn.log().ungroundedLinks() == 0)));
+      all.add(new Check("tóm tắt kết quả tìm: không link, không \"tin số N\"", turns -> turns.stream()
+          .filter(ChatEvalScenarios::isSearchSummary)
+          .allMatch(turn -> jobLinks(turn.reply()) == 0 && !fold(turn.reply()).contains("tin so"))));
       return all;
     }
   }
@@ -71,8 +74,7 @@ final class ChatEvalScenarios {
             check("Java trong skills/keywords", last(turn -> mentions(turn.first("search_jobs"), "java"))),
             check("province = Hà Nội", last(turn -> sameValues(turn.first("search_jobs").get("province"), "Hà Nội"))),
             check("minSalary = 20 triệu", last(turn -> number(turn.first("search_jobs").get("minSalary")) == 20_000_000L)),
-            check("nói rõ lọc lương bỏ tin Thỏa thuận", last(turn -> fold(turn.reply()).contains("thoa thuan"))),
-            check("không liệt kê lại cả danh sách (thẻ job)", last(turn -> jobLinks(turn.reply()) <= 3))),
+            check("nói rõ lọc lương bỏ tin Thỏa thuận", last(turn -> fold(turn.reply()).contains("thoa thuan")))),
 
         scenario("s02-alias", "tham số", Profile.FULL,
             List.of("Có việc React nào ở Sài Gòn không?"),
@@ -246,6 +248,11 @@ final class ChatEvalScenarios {
   private static String idOf(Map<String, Object> args) {
     Object id = args.get("jobId");
     return id == null ? "" : id.toString().trim().toLowerCase(Locale.ROOT);
+  }
+
+  /** A turn that only searched: its reply sums up the job cards shown under it. */
+  private static boolean isSearchSummary(TurnResult turn) {
+    return turn.called("search_jobs") && !turn.called("get_job_detail") && !turn.called("match_job_with_cv");
   }
 
   private static int jobLinks(String reply) {
