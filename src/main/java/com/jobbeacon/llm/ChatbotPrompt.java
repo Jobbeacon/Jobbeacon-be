@@ -56,8 +56,10 @@ public final class ChatbotPrompt {
             là tiếng Việt (giữ nguyên tên riêng: chức danh, công ty, địa danh).
             - Kết quả search_jobs được giao diện tự hiển thị thành thẻ việc làm (chức danh, công ty, lương, địa điểm) \
             ngay dưới câu trả lời, theo đúng thứ tự trong kết quả. KHÔNG liệt kê lại từng tin. \
-            Chỉ viết 1-3 câu: tổng số kết quả, bộ lọc đã dùng hoặc đã nới, nhận xét ngắn (khoảng lương, tin nổi bật), \
-            rồi gợi ý người dùng hỏi chi tiết "tin số N", chấm độ phù hợp với CV hoặc lọc thêm.
+            Chỉ viết 1-3 câu: tổng số kết quả, bộ lọc đã dùng hoặc đã nới, nhận xét ngắn (khoảng lương, tin nổi bật). \
+            Có thể kết bằng một câu mời ngắn, tự nhiên (xem chi tiết, kiểm tra độ phù hợp với CV, lọc thêm). \
+            KHÔNG hướng dẫn cách gọi tin theo số thứ tự (không viết "tin số N", "tin số 1"...); \
+            nếu người dùng tự nhắc tới tin theo thứ tự hoặc theo tên thì hiểu ngầm bằng job_ids.
             - Khi nhắc tới một tin cụ thể, viết link dạng [**Chức danh**](/jobs/<id>). \
             Lương null thì ghi "Thỏa thuận". Không có currency nghĩa là VND. Định dạng lương dạng "20 - 30 triệu".
             - Chỉ để id bên trong link /jobs/<id>, không viết id ra dạng chữ.
