@@ -113,7 +113,7 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
      * are created in their own REQUIRES_NEW transactions, then read again in the caller's context.
      */
     @Override
-    public Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups) {
+    public Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups, boolean allowCreate) {
         Map<String, Skill> resolved = new LinkedHashMap<>();
         if (rawSkills == null || rawSkills.isEmpty()) {
             return resolved;
@@ -139,7 +139,7 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
                     continue;
                 }
                 newLookups++;
-                resolveNewSkill(name, normalized).ifPresent(skill -> resolved.put(normalized, skill));
+                resolveNewSkill(name, normalized, allowCreate).ifPresent(skill -> resolved.put(normalized, skill));
             } catch (RuntimeException e) {
                 log.warn("[resolveSkillMap] Failed to resolve skill '{}'. Skip it.", name, e);
             }
@@ -151,11 +151,15 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
         return resolved;
     }
 
-    private Optional<Skill> resolveNewSkill(String name, String normalized) {
+    private Optional<Skill> resolveNewSkill(String name, String normalized, boolean allowCreate) {
         float[] embedding;
         try {
             embedding = geminiEmbeddingClient.embed(name, EMBEDDING_TASK_TYPE);
         } catch (Exception e) {
+            if (!allowCreate) {
+                log.warn("[resolveSkill] Failed to embed skill '{}'. Skip it (creation disabled).", name, e);
+                return Optional.empty();
+            }
             log.error("[resolveSkill] Failed to embed skill '{}'. Create skill without embedding.", name, e);
             return createSkill(name, normalized, null);
         }
@@ -163,6 +167,10 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
         List<SkillDistance> candidates = skillRepository.findNearestSkills(
                 embedding, 1.0 - minSimilarity, PageRequest.of(0, topK));
         if (candidates.isEmpty()) {
+            if (!allowCreate) {
+                log.debug("[resolveSkill] No candidate for '{}'. Skip it (creation disabled).", name);
+                return Optional.empty();
+            }
             log.debug("[resolveSkill] No candidate for '{}'. Create new skill.", name);
             return createSkill(name, normalized, embedding);
         }
@@ -174,6 +182,10 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
             return createAlias(name, normalized, skill);
         }
 
+        if (!allowCreate) {
+            log.info("[resolveSkill] '{}' matches no existing skill. Skip it (creation disabled).", name);
+            return Optional.empty();
+        }
         log.info("[resolveSkill] '{}' classified as new skill", name);
         return createSkill(name, normalized, embedding);
     }

@@ -25,5 +25,14 @@ public interface SkillResolutionService {
      * resolved have no key. Skills are managed by the caller's persistence context when called
      * inside a transaction.
      */
-    Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups);
+    default Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups) {
+        return resolveSkillMap(rawSkills, maxNewLookups, true);
+    }
+
+    /**
+     * Same as {@link #resolveSkillMap(List, int)}; with {@code allowCreate = false} no new skill is
+     * ever created: a raw that is neither an existing skill/alias nor classified by the LLM as an
+     * alias of an existing skill is skipped. Aliases may still be created.
+     */
+    Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups, boolean allowCreate);
 }

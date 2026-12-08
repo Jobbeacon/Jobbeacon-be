@@ -17,6 +17,7 @@ import java.util.Map;
  *                          {@code structured=false} (no title / company found) are kept here but not
  *                          in {@link #toPartialPayload()}, and cap E (see {@link ExtractionMetrics})
  * @param educations        education entries parsed from the EDUCATION section
+ * @param currentTitle      general title (line under the name, else latest titled experience), or null
  * @param skills            skills matched against the skill table (deduplicated by id)
  * @param metrics           T, S, C, K, E, L and Q
  */
@@ -27,8 +28,15 @@ public record DeterministicResult(
     List<ExperienceBlock> experienceBlocks,
     List<CvParsedPayload.Education> educations,
     List<SkillMatch> skills,
-    ExtractionMetrics metrics
+    ExtractionMetrics metrics,
+    String currentTitle
 ) {
+
+  public DeterministicResult(String preprocessedText, ContactInfo contact, Map<Section, String> sections,
+                             List<ExperienceBlock> experienceBlocks, List<CvParsedPayload.Education> educations,
+                             List<SkillMatch> skills, ExtractionMetrics metrics) {
+    this(preprocessedText, contact, sections, experienceBlocks, educations, skills, metrics, null);
+  }
 
   /** Without education entries. */
   public DeterministicResult(String preprocessedText, ContactInfo contact, Map<Section, String> sections,
@@ -77,7 +85,7 @@ public record DeterministicResult(
           GAZETTEER_SKILL_CONFIDENCE, match.evidence(), null, null));
     }
     String summary = sections.get(Section.SUMMARY);
-    return new CvParsedPayload(payloadContact, null, summary == null || summary.isBlank() ? null : summary,
+    return new CvParsedPayload(payloadContact, currentTitle, summary == null || summary.isBlank() ? null : summary,
         experiences, List.copyOf(educations), List.of(), List.of(), List.of(), skillItems, List.of(), null);
   }
 
