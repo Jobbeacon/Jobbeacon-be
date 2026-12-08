@@ -75,8 +75,8 @@ import org.springframework.web.multipart.MultipartFile;
  * model error when the deterministic fallback was in use.
  *
  * <p>Only a payload that passed this check has its skills resolved (D-008): gazetteer matches keep
- * their skill, the others go through {@link SkillResolutionService#resolveSkillMap} (which may create
- * skills/aliases), at most {@code app.cv.max-new-skills} of them taking the embedding + LLM path.
+ * their skill, the others go through {@link SkillResolutionService#resolveSkillMap} with creation
+ * disabled (only existing skills are kept; an alias of an existing skill may be created), at most {@code app.cv.max-new-skills} of them taking the embedding + LLM path.
  * A resolver failure keeps only the gazetteer skills.
  */
 @Slf4j
@@ -358,7 +358,7 @@ public class CvExtractionServiceImpl implements CvExtractionService {
     Map<String, Skill> resolvedByKey = Map.of();
     if (!raws.isEmpty()) {
       try {
-        resolvedByKey = skillResolutionService.resolveSkillMap(raws, settings.maxNewSkills());
+        resolvedByKey = skillResolutionService.resolveSkillMap(raws, settings.maxNewSkills(), false);
       } catch (RuntimeException e) {
         log.warn("(resolveSkills) uploadId: {}, stage: skill_resolve, status: failed, error: {}",
             stats.uploadId, e.getClass().getSimpleName());
