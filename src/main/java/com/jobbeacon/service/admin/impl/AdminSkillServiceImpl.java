@@ -11,6 +11,8 @@ import com.jobbeacon.entity.SkillAlias;
 import com.jobbeacon.exception.base.BadRequestException;
 import com.jobbeacon.exception.base.ConflictException;
 import com.jobbeacon.exception.base.NotFoundException;
+import com.jobbeacon.graph.GraphSyncOutboxService;
+import com.jobbeacon.repository.SemanticEmbeddingRepository;
 import com.jobbeacon.repository.SkillAliasRepository;
 import com.jobbeacon.repository.SkillRepository;
 import com.jobbeacon.repository.admin.AdminSkillQueryRepository;
@@ -46,6 +48,8 @@ public class AdminSkillServiceImpl implements AdminSkillService {
   private final SkillAliasRepository skillAliasRepository;
   private final GeminiEmbeddingClient geminiEmbeddingClient;
   private final JobSearchReindexer jobSearchReindexer;
+  private final GraphSyncOutboxService graphSyncOutboxService;
+  private final SemanticEmbeddingRepository semanticEmbeddingRepository;
   private final EntityManager entityManager;
 
   @Override
@@ -93,7 +97,8 @@ public class AdminSkillServiceImpl implements AdminSkillService {
     aliases.keySet().forEach(alias -> ensureFree(alias, id));
 
     boolean renamed = !name.equals(skill.getName());
-    if (!normalized.equals(skill.getNormalizedName())) {
+    // Also retried when an earlier save could not reach Gemini, so saving again repairs a skill without a vector.
+    if (!normalized.equals(skill.getNormalizedName()) || skill.getEmbedding() == null) {
       skill.setEmbedding(embed(name));
     }
     skill.setName(name);
@@ -105,7 +110,9 @@ public class AdminSkillServiceImpl implements AdminSkillService {
     saveAliases(skill, aliases);
     log.info("(admin update skill) id={} name={} aliases={}", id, name, aliases.size());
     if (renamed) {
-      jobSearchReindexer.reindex(queryRepository.jobIds(id));
+      List<UUID> jobIds = queryRepository.jobIds(id);
+      notifyDependents(jobIds, queryRepository.userIds(id));
+      jobSearchReindexer.reindex(jobIds);
     }
     return reload(id);
   }
@@ -129,6 +136,7 @@ public class AdminSkillServiceImpl implements AdminSkillService {
     targetAliases.forEach(alias -> moved.remove(SkillUtils.normalizeSkill(alias)));
 
     List<UUID> jobIds = queryRepository.jobIds(sourceId);
+    List<UUID> userIds = queryRepository.userIds(sourceId);
     entityManager.flush();
     queryRepository.moveMappings(sourceId, targetId);
     queryRepository.deleteAliases(sourceId);
@@ -137,6 +145,7 @@ public class AdminSkillServiceImpl implements AdminSkillService {
     saveAliases(target, moved);
     log.info("(admin merge skill) source={} target={} aliases={} jobs={}", sourceId, targetId, moved.size(),
         jobIds.size());
+    notifyDependents(jobIds, userIds);
     jobSearchReindexer.reindex(jobIds);
     return reload(targetId);
   }
@@ -146,12 +155,26 @@ public class AdminSkillServiceImpl implements AdminSkillService {
   public void delete(UUID id) {
     Skill skill = skillRepository.findById(id).orElseThrow(() -> new NotFoundException(SKILL_NOT_FOUND));
     List<UUID> jobIds = queryRepository.jobIds(id);
+    List<UUID> userIds = queryRepository.userIds(id);
     entityManager.flush();
     queryRepository.deleteMappings(id);
     queryRepository.deleteAliases(id);
     skillRepository.delete(skill);
-    log.info("(admin delete skill) id={} jobs={}", id, jobIds.size());
+    log.info("(admin delete skill) id={} jobs={} candidates={}", id, jobIds.size(), userIds.size());
+    notifyDependents(jobIds, userIds);
     jobSearchReindexer.reindex(jobIds);
+  }
+
+  /**
+   * The recommendation graph and the semantic vectors are built from a job's or a CV's skills, and only the
+   * ingestion/CV flows told them about changes: re-sync every job and candidate that held the skill, in this
+   * transaction so the marks commit (or roll back) with the change.
+   */
+  private void notifyDependents(List<UUID> jobIds, List<UUID> userIds) {
+    graphSyncOutboxService.jobsChanged(jobIds);
+    graphSyncOutboxService.candidatesChanged(userIds);
+    semanticEmbeddingRepository.markJobsChanged(jobIds);
+    semanticEmbeddingRepository.markCandidatesChanged(userIds);
   }
 
   /** Normalized key → display text, without blanks, duplicates or the skill's own name. */

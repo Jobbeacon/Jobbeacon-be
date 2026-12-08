@@ -11,6 +11,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,6 +27,8 @@ import java.util.UUID;
 public class SemanticEmbeddingRepository {
 
     private static final String OPEN = "(j.expired_date is null or j.expired_date > now())";
+
+    private static final int MARK_CHUNK = 1000;
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -49,6 +53,31 @@ public class SemanticEmbeddingRepository {
     /** The same for the CV or the job preference of a user. */
     public void markCandidateChanged(UUID userId) {
         mark(Kind.CANDIDATE, userId);
+    }
+
+    /** Bulk form of {@link #markJobChanged}, for admin changes that touch many jobs at once. */
+    public void markJobsChanged(Collection<UUID> jobIds) {
+        markAll(Kind.JOB, jobIds);
+    }
+
+    /** Bulk form of {@link #markCandidateChanged}. */
+    public void markCandidatesChanged(Collection<UUID> userIds) {
+        markAll(Kind.CANDIDATE, userIds);
+    }
+
+    private void markAll(Kind kind, Collection<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        List<UUID> distinct = List.copyOf(new LinkedHashSet<>(ids));
+        for (int from = 0; from < distinct.size(); from += MARK_CHUNK) {
+            jdbc.update("""
+                insert into %1$s (%2$s)
+                select unnest(array[:ids]::uuid[])
+                on conflict (%2$s) do update set stale = true, attempts = 0, next_attempt_at = now()
+                """.formatted(kind.table, kind.key),
+                Map.of("ids", distinct.subList(from, Math.min(from + MARK_CHUNK, distinct.size()))));
+        }
     }
 
     private void mark(Kind kind, UUID id) {

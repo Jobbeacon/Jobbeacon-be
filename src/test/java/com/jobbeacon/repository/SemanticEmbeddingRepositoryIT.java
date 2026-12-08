@@ -116,6 +116,23 @@ class SemanticEmbeddingRepositoryIT {
   }
 
   @Test
+  void bulkMarksAddNewRowsAndMakeSavedOnesStaleAgain() {
+    UUID saved = job("saved", null);
+    UUID fresh = job("fresh", null);
+    UUID user = user();
+    embedded(Kind.JOB, saved, vector(1, 0), MODEL);
+
+    repository.markJobsChanged(List.of(saved, fresh, fresh));
+    repository.markCandidatesChanged(List.of(user));
+    repository.markJobsChanged(List.of());
+
+    assertThat(jdbc.queryForList("select job_id from job_embedding where stale", UUID.class))
+        .containsExactlyInAnyOrder(saved, fresh);
+    assertThat(jdbc.queryForList("select user_id from candidate_embedding where stale", UUID.class))
+        .containsExactly(user);
+  }
+
+  @Test
   void aFailureWaitsLongerEachTimeInsteadOfGivingUp() {
     UUID job = job("x", null);
     repository.markJobChanged(job);

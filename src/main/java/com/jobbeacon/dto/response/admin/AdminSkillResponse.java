@@ -10,6 +10,8 @@ public record AdminSkillResponse(
     List<String> aliases,
     long jobCount,
     long cvCount,
-    Instant createdAt
+    Instant createdAt,
+    /** False when the Gemini call failed: the skill then cannot be found by similarity until it is saved again. */
+    boolean hasEmbedding
 ) {
 }
