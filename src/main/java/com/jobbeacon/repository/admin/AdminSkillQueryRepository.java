@@ -32,7 +32,7 @@ public class AdminSkillQueryRepository {
 
   private final NamedParameterJdbcTemplate jdbc;
 
-  private record Row(UUID id, String name, long jobCount, long cvCount) {
+  private record Row(UUID id, String name, long jobCount, long cvCount, boolean hasEmbedding) {
   }
 
   /**
@@ -58,15 +58,17 @@ public class AdminSkillQueryRepository {
     MapSqlParameterSource params = new MapSqlParameterSource()
         .addValue("limit", page.size())
         .addValue("offset", page.offset());
-    String sql = "select s.id, s.name, coalesce(jc.n, 0) as job_count, coalesce(cc.n, 0) as cv_count "
+    String sql = "select s.id, s.name, coalesce(jc.n, 0) as job_count, coalesce(cc.n, 0) as cv_count, "
+        + "s.embedding is not null as has_embedding "
         + FROM + where(q, filter, recentSince, params) + " order by " + orderBy(sort)
         + " limit :limit offset :offset";
     List<Row> rows = jdbc.query(sql, params, (rs, i) -> new Row(
-        AdminSql.uuid(rs, "id"), rs.getString("name"), rs.getLong("job_count"), rs.getLong("cv_count")));
+        AdminSql.uuid(rs, "id"), rs.getString("name"), rs.getLong("job_count"), rs.getLong("cv_count"),
+        rs.getBoolean("has_embedding")));
     Map<UUID, List<String>> aliases = aliases(rows.stream().map(Row::id).toList());
     return rows.stream()
         .map(row -> new AdminSkillResponse(row.id(), row.name(), aliases.getOrDefault(row.id(), List.of()),
-            row.jobCount(), row.cvCount(), UuidUtils.timestampOf(row.id())))
+            row.jobCount(), row.cvCount(), UuidUtils.timestampOf(row.id()), row.hasEmbedding()))
         .toList();
   }
 
@@ -78,16 +80,17 @@ public class AdminSkillQueryRepository {
   }
 
   public AdminSkillResponse findOne(UUID id) {
-    List<Row> rows = jdbc.query("select s.id, s.name, coalesce(jc.n, 0) as job_count, coalesce(cc.n, 0) as cv_count "
+    List<Row> rows = jdbc.query("select s.id, s.name, coalesce(jc.n, 0) as job_count, coalesce(cc.n, 0) as cv_count, "
+        + "s.embedding is not null as has_embedding "
             + FROM + " where s.id = :id", new MapSqlParameterSource("id", id),
         (rs, i) -> new Row(AdminSql.uuid(rs, "id"), rs.getString("name"), rs.getLong("job_count"),
-            rs.getLong("cv_count")));
+            rs.getLong("cv_count"), rs.getBoolean("has_embedding")));
     if (rows.isEmpty()) {
       return null;
     }
     Row row = rows.get(0);
     return new AdminSkillResponse(row.id(), row.name(), aliases(List.of(id)).getOrDefault(id, List.of()),
-        row.jobCount(), row.cvCount(), UuidUtils.timestampOf(id));
+        row.jobCount(), row.cvCount(), UuidUtils.timestampOf(id), row.hasEmbedding());
   }
 
   public Map<UUID, List<String>> aliases(Collection<UUID> skillIds) {
@@ -106,6 +109,15 @@ public class AdminSkillQueryRepository {
   public List<UUID> jobIds(UUID skillId) {
     return jdbc.queryForList("select job_id from job_skill_mapping where skill_id = :id",
         new MapSqlParameterSource("id", skillId), UUID.class);
+  }
+
+  /** Users whose CV holds the skill: their graph node and semantic vector depend on it. */
+  public List<UUID> userIds(UUID skillId) {
+    return jdbc.queryForList("""
+        select distinct p.user_id from cv_skill_mapping m
+        join cv_profile p on p.id = m.cv_profile_id
+        where m.skill_id = :id
+        """, new MapSqlParameterSource("id", skillId), UUID.class);
   }
 
   /** Moves job and CV links from one skill to another, dropping links the target already has. */
