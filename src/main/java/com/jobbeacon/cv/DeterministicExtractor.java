@@ -62,6 +62,8 @@ public class DeterministicExtractor {
   private static final int NAME_SCAN_LINES = 3;
   static final int SHORT_SKILL_LENGTH = 2;
   private static final int MAX_HEADER_LINES = 2;
+  private static final int MAX_CURRENT_TITLE_WORDS = 8;
+  private static final int MAX_COMPANY_ALIAS_WORDS = 3;
   private static final int MAX_ANCHOR_BULLET_WORDS = 8;
   private static final int MAX_ANCHOR_DATE_OFFSET = 3;
 
@@ -178,7 +180,8 @@ public class DeterministicExtractor {
     ContactInfo contact = findContact(preprocessed,
         guessFullName(scan.lines().getOrDefault(Section.HEADER, List.of())));
     Map<String, SkillRef> index = skillLookupService.nameIndex();
-    List<SkillMatch> skills = new ArrayList<>(matchSkills(lines, scan.skillsLine(), index).values());
+    List<SkillMatch> skills = new ArrayList<>(
+        matchSkills(skillSourceLines(lines, scan.ignoredLine()), scan.skillsLine(), index).values());
     List<ExperienceBlock> blocks = buildExperienceBlocks(
         scan.lines().getOrDefault(Section.EXPERIENCE, List.of()), index);
     List<CvParsedPayload.Education> educations =
@@ -211,8 +214,10 @@ public class DeterministicExtractor {
         round(metrics.skillYield()), round(metrics.expStructurability()), metrics.layoutComplex(),
         round(metrics.q()), (System.nanoTime() - start) / 1_000_000);
 
+    String currentTitle = guessCurrentTitle(scan.lines().getOrDefault(Section.HEADER, List.of()),
+        contact.fullName(), blocks);
     return new DeterministicResult(preprocessed, contact, Collections.unmodifiableMap(sections),
-        List.copyOf(blocks), List.copyOf(educations), List.copyOf(skills), metrics);
+        List.copyOf(blocks), List.copyOf(educations), List.copyOf(skills), metrics, currentTitle);
   }
 
   // ---------------------------------------------------------------- preprocessing
@@ -483,6 +488,42 @@ public class DeterministicExtractor {
     return null;
   }
 
+  /**
+   * General title of the candidate: the line right under the name in the header ("Backend Developer",
+   * "SHINHAN TRAINEE 2026") when it is short and not contact data, else the title of the first
+   * experience block that has a real title (keyword match), else null.
+   */
+  static String guessCurrentTitle(List<String> headerLines, String fullName, List<ExperienceBlock> blocks) {
+    if (fullName != null) {
+      for (int i = 0; i < Math.min(NAME_SCAN_LINES, headerLines.size()) - 1; i++) {
+        if (!headerLines.get(i).trim().equals(fullName)) {
+          continue;
+        }
+        String next = headerLines.get(i + 1).trim();
+        if (isTitleLine(next)) {
+          return next;
+        }
+        break;
+      }
+    }
+    for (ExperienceBlock block : blocks) {
+      if (block.title() != null && TITLE_KEYWORD.matcher(fold(block.title())).find()) {
+        return block.title();
+      }
+    }
+    return null;
+  }
+
+  private static boolean isTitleLine(String line) {
+    if (line.isEmpty() || line.length() > MAX_HEADING_LENGTH || detectHeading(line) != null
+        || EMAIL.matcher(line).find() || URL.matcher(line).find() || PHONE_VN.matcher(line).find()
+        || PHONE_INTL.matcher(line).find() || findDateRange(line) != null) {
+      return false;
+    }
+    long words = WHITESPACE.splitAsStream(line).filter(word -> !word.isEmpty()).count();
+    return words <= MAX_CURRENT_TITLE_WORDS && Character.isLetter(line.codePointAt(0));
+  }
+
   private static void mask(StringBuilder sb, int start, int end) {
     for (int i = start; i < end; i++) {
       sb.setCharAt(i, ' ');
@@ -498,8 +539,21 @@ public class DeterministicExtractor {
   }
 
   /** {@code skillsLine[i]} is true when {@code lines.get(i)} holds content of the SKILLS section. */
+  /** Sections whose prose ("quản lý nợ công" in an award title) yields false skill matches. */
+  private static final Set<Section> NO_SKILL_SECTIONS =
+      EnumSet.of(Section.AWARDS, Section.ACTIVITIES, Section.INTERESTS);
+
+  /** Lines blanked where {@code ignored} is set, so the gazetteer skips them (indexes are kept). */
+  private static List<String> skillSourceLines(List<String> lines, boolean[] ignored) {
+    List<String> out = new ArrayList<>(lines.size());
+    for (int i = 0; i < lines.size(); i++) {
+      out.add(i < ignored.length && ignored[i] ? "" : lines.get(i));
+    }
+    return out;
+  }
+
   private record SectionScan(Map<Section, List<String>> lines, int viHeadings, int enHeadings,
-                             int columnMergedHeadings, boolean[] skillsLine) {
+                             int columnMergedHeadings, boolean[] skillsLine, boolean[] ignoredLine) {
   }
 
   private static SectionScan scanSections(List<String> lines) {
@@ -508,6 +562,7 @@ public class DeterministicExtractor {
     Set<Section> enSeen = EnumSet.noneOf(Section.class);
     int columnMerged = 0;
     boolean[] skillsLine = new boolean[lines.size()];
+    boolean[] ignoredLine = new boolean[lines.size()];
     Section current = Section.HEADER;
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
@@ -518,6 +573,7 @@ public class DeterministicExtractor {
       if (heading == null) {
         bySection.computeIfAbsent(current, s -> new ArrayList<>()).add(line);
         skillsLine[i] = current == Section.SKILLS;
+        ignoredLine[i] = NO_SKILL_SECTIONS.contains(current);
         continue;
       }
       current = heading.section();
@@ -529,9 +585,13 @@ public class DeterministicExtractor {
       if (heading.inline() != null) {
         bySection.get(current).add(heading.inline());
         skillsLine[i] = current == Section.SKILLS;
+        ignoredLine[i] = NO_SKILL_SECTIONS.contains(current);
+      } else {
+        // A bare heading ("KINH NGHIỆM LÀM VIỆC") is not skill evidence.
+        ignoredLine[i] = true;
       }
     }
-    return new SectionScan(bySection, viSeen.size(), enSeen.size(), columnMerged, skillsLine);
+    return new SectionScan(bySection, viSeen.size(), enSeen.size(), columnMerged, skillsLine, ignoredLine);
   }
 
   /** Returns the heading on this line, or null. Case- and diacritic-insensitive. */
@@ -734,9 +794,19 @@ public class DeterministicExtractor {
       int dateLine = dateLines.get(b);
       int limit = b + 1 < count ? reservedLimit(lines, dateLine, dateLines.get(b + 1)) : lines.size();
       HeaderFields remainder = classify(remainderCandidates(lines.get(dateLine)));
-      int after = preferAfter && remainder.isEmpty() ? lookAhead(lines, dateLine, limit, null) : dateLine;
+      int after = dateLine;
       int before = dateLine;
-      if (after == dateLine) {
+      if (preferAfter) {
+        // Date-first layout (previous block's header followed its date): the lines above this date
+        // are the previous block's description, never this block's header, even when the date line
+        // itself names the company ("MB   03/2025-08/2025").
+        if (remainder.isEmpty()) {
+          after = lookAhead(lines, dateLine, limit, null);
+        } else if (remainder.title() == null || remainder.company() == null) {
+          after = lookAhead(lines, dateLine, Math.min(limit, dateLine + 2),
+              remainder.title() == null ? TITLE_KEYWORD : COMPANY_KEYWORD);
+        }
+      } else {
         before = lookBack(lines, dateLine, claimedUntil);
         HeaderFields found = classify(candidates(lines, before, dateLine, dateLine));
         if (found.isEmpty()) {
@@ -748,7 +818,7 @@ public class DeterministicExtractor {
       }
       headerStarts[b] = before;
       headerEnds[b] = after;
-      preferAfter = after > dateLine && before == dateLine;
+      preferAfter = before == dateLine && (preferAfter || after > dateLine);
       claimedUntil = after;
     }
     List<ExperienceBlock> blocks = new ArrayList<>();
@@ -910,6 +980,11 @@ public class DeterministicExtractor {
     HeaderFields fields = classify(candidates(blockLines, headerStart, dateIdx, headerEnd));
     String title = fields.title();
     String company = fields.company();
+    if (isCompanyShortName(title, company)) {
+      // "VPBank   07/2024-03/2025" then "Ngân hàng TMCP Việt Nam Thịnh Vượng": the short name is the
+      // company's, not a job title. Leave the title empty rather than show the brand as a position.
+      title = null;
+    }
     List<String> descriptionLines = new ArrayList<>();
     for (int i = 0; i < blockLines.size(); i++) {
       if (i < headerStart || i > headerEnd) {
@@ -922,6 +997,19 @@ public class DeterministicExtractor {
     boolean structured = range != null && (title != null || company != null);
     return new ExperienceBlock(List.copyOf(blockLines), range, title, company,
         descriptionLines.isEmpty() ? null : String.join("\n", descriptionLines), skillNames, structured);
+  }
+
+  /**
+   * A "title" picked only because it was the first unknown candidate, while the company was found by
+   * keyword: a short (at most {@value #MAX_COMPANY_ALIAS_WORDS} words) name without any title keyword
+   * is the company's short name.
+   */
+  private static boolean isCompanyShortName(String title, String company) {
+    if (title == null || company == null || TITLE_KEYWORD.matcher(fold(title)).find()
+        || !COMPANY_KEYWORD.matcher(fold(company)).find()) {
+      return false;
+    }
+    return WHITESPACE.splitAsStream(title.trim()).filter(word -> !word.isEmpty()).count() <= MAX_COMPANY_ALIAS_WORDS;
   }
 
   // ---------------------------------------------------------------- education
