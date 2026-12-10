@@ -29,6 +29,7 @@ import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobRepository;
 import com.jobbeacon.repository.JobSourceMappingRepository;
 import com.jobbeacon.repository.JobSourceRepository;
+import com.jobbeacon.search.HybridSearchService;
 import com.jobbeacon.search.JobSearchDocuments;
 import com.jobbeacon.search.JobSearchOutboxService;
 import com.jobbeacon.repository.SemanticEmbeddingRepository;
@@ -86,6 +87,7 @@ public class JobServiceImpl implements JobService {
     private final CategoryRepository categoryRepository;
     private final JobDeduplicationService jobDeduplicationService;
     private final BackoffEngine backoffEngine;
+    private final HybridSearchService hybridSearchService;
 
     @Override
     @Transactional
@@ -393,7 +395,7 @@ public class JobServiceImpl implements JobService {
                 req.getExact()
         );
         req.setCategories(expandCategoryFilter(req.getCategories()));
-        return ResponseGeneral.ofSuccess("success", jobElasticsearchRepository.search(req));
+        return ResponseGeneral.ofSuccess("success", hybridSearchService.search(req));
     }
 
     @Override

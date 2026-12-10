@@ -88,7 +88,7 @@ public class SemanticEmbeddingRepository {
     }
 
     /**
-     * Adds the open jobs and the candidates that have no row yet, such as everything from before this table existed,
+     * Adds every job (expired ones too: search returns them) and the candidates that have no row yet, such as everything from before this table existed,
      * and marks vectors of another model stale: they cannot be compared with new ones.
      */
     @Transactional
@@ -96,9 +96,9 @@ public class SemanticEmbeddingRepository {
         jdbc.update("""
             insert into job_embedding (job_id)
             select j.id from job j
-            where %s and not exists (select 1 from job_embedding e where e.job_id = j.id)
+            where not exists (select 1 from job_embedding e where e.job_id = j.id)
             on conflict do nothing
-            """.formatted(OPEN), Map.of());
+            """, Map.of());
         jdbc.update("""
             insert into candidate_embedding (user_id)
             select u.id from users u
@@ -116,7 +116,10 @@ public class SemanticEmbeddingRepository {
         }
     }
 
-    /** Stale rows of open jobs that are due, newest job first, with what their text is made of. */
+    /**
+     * Stale job rows that are due, open jobs first (recommendations only use those), then newest first, with what
+     * their text is made of. Expired jobs are embedded too, since search returns them.
+     */
     public List<PendingJob> findPendingJobs(int limit) {
         return jdbc.query("""
             select j.id, j.title, j.description, e.text_hash, e.model, e.next_attempt_at,
@@ -127,8 +130,8 @@ public class SemanticEmbeddingRepository {
                          where m.job_id = j.id and coalesce(c.path, c.name) is not null order by 1) as categories
             from job_embedding e
             join job j on j.id = e.job_id
-            where e.stale and e.next_attempt_at <= now() and %s
-            order by j.posted_date desc nulls last, j.id
+            where e.stale and e.next_attempt_at <= now()
+            order by case when %s then 0 else 1 end, j.posted_date desc nulls last, j.id
             limit :limit
             """.formatted(OPEN), Map.of("limit", limit),
             (rs, row) -> new PendingJob(

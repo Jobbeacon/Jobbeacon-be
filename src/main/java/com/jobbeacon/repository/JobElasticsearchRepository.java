@@ -54,6 +54,8 @@ public class JobElasticsearchRepository {
     private static final String TEXT_ANALYZER = "vi_text";
     /** Words of a keyword searched in any order may have at most this many other words between them. */
     private static final int UNORDERED_MAX_GAPS = 1;
+    /** In the combined query the typed-order phrase outranks the same words in another order. */
+    private static final float EXACT_BOOST_IN_COMBINED = 2f;
     private static final Pattern EDGE_PUNCTUATION = Pattern.compile("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$");
     /** Sort values: salary high to low, and low to high. */
     private static final String SORT_SALARY_DESC = "max_salary";
@@ -66,6 +68,8 @@ public class JobElasticsearchRepository {
     private final ElasticsearchClient elasticsearchClient;
     private final ElasticsearchProperties properties;
     private final double usdVndRate;
+    /** Search-quality eval only: search analyzer for the exact and unordered queries (e.g. vi_text, no synonyms). */
+    String searchAnalyzerOverride;
 
     @Autowired
     public JobElasticsearchRepository(ElasticsearchClient elasticsearchClient, ElasticsearchProperties properties,
@@ -93,32 +97,37 @@ public class JobElasticsearchRepository {
         long requestedFrom = (long) page * requestedSize;
         // Past the window Elasticsearch rejects the query: ask only for hits inside it
         // (size 0 still returns the total), so deep pages come back empty instead of 500.
+        return searchRange(request, requestedFrom, requestedSize);
+    }
+
+    /** Same as {@link #search} for an arbitrary offset (hybrid search reads the lexical tail with it). */
+    public JobSearchPageResponse searchRange(JobSearchRequest request, long requestedFrom, int requestedSize) {
         int from = (int) Math.min(requestedFrom, MAX_RESULT_WINDOW);
         int size = (int) Math.max(Math.min(requestedSize, MAX_RESULT_WINDOW - requestedFrom), 0);
         String keyword = text(request.getKeyword());
         String sortBy = sortField(request.getSortBy(), keyword);
 
         try {
-            SearchResponse<JsonData> response = runSearch(request, keyword, sortBy, from, size, KeywordMode.EXACT);
+            // Several words: the typed order or another one ("lập trình viên java" vs "Java Developer") in one query,
+            // so both title orders come back together; a phrase match still ranks first.
+            KeywordMode firstMode = !keyword.isEmpty() && !Boolean.TRUE.equals(request.getExact())
+                    && fuzzyTerms(keyword).size() > 1 ? KeywordMode.COMBINED : KeywordMode.EXACT;
+            SearchResponse<JsonData> response;
+            if (firstMode == KeywordMode.COMBINED) {
+                try {
+                    response = runSearch(request, keyword, sortBy, from, size, KeywordMode.COMBINED);
+                } catch (IOException | ElasticsearchException exception) {
+                    // The unordered intervals part can fail where the phrase works (e.g. a keyword-typed field).
+                    log.warn("(search) combined query failed, retrying the exact phrase only", exception);
+                    response = runSearch(request, keyword, sortBy, from, size, KeywordMode.EXACT);
+                }
+            } else {
+                response = runSearch(request, keyword, sortBy, from, size, KeywordMode.EXACT);
+            }
             List<JobSummaryResponse> content = toSummaries(response);
             int total = total(response, content);
             if (total > 0 || keyword.isEmpty() || Boolean.TRUE.equals(request.getExact())) {
                 return JobSearchPageResponse.exact(content, total);
-            }
-
-            if (fuzzyTerms(keyword).size() > 1) {
-                // Same words in another order ("lập trình viên java" vs "Java Developer"); not a correction.
-                try {
-                    SearchResponse<JsonData> unorderedResponse =
-                            runSearch(request, keyword, sortBy, from, size, KeywordMode.UNORDERED);
-                    List<JobSummaryResponse> unorderedContent = toSummaries(unorderedResponse);
-                    int unorderedTotal = total(unorderedResponse, unorderedContent);
-                    if (unorderedTotal > 0) {
-                        return JobSearchPageResponse.exact(unorderedContent, unorderedTotal);
-                    }
-                } catch (IOException | ElasticsearchException exception) {
-                    log.warn("(search) unordered fallback failed, trying fuzzy", exception);
-                }
             }
 
             SearchResponse<JsonData> fuzzyResponse;
@@ -139,6 +148,40 @@ public class JobElasticsearchRepository {
             return new JobSearchPageResponse(fuzzyContent, fuzzyTotal, true, didYouMean);
         } catch (IOException | ElasticsearchException exception) {
             log.error("Job search failed because Elasticsearch is unavailable", exception);
+            throw new InternalServerError("search_unavailable", "search_unavailable", null);
+        }
+    }
+
+    /**
+     * The given jobs that pass the request filters (keyword ignored), in the order of {@code ids}.
+     * Used by hybrid search to filter the semantic candidates.
+     */
+    public List<JobSummaryResponse> findByIdsWithFilters(JobSearchRequest request, List<UUID> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        List<String> values = ids.stream().map(UUID::toString).distinct().toList();
+        try {
+            SearchResponse<JsonData> response = elasticsearchClient.search(search -> search
+                    .index(properties.getIndex())
+                    .size(values.size())
+                    .query(query -> query.bool(bool -> {
+                        bool.filter(filter -> filter.ids(idsQuery -> idsQuery.values(values)));
+                        return applyFilters(bool, request);
+                    })), JsonData.class);
+            Map<UUID, JobSummaryResponse> byId = new LinkedHashMap<>();
+            for (JobSummaryResponse summary : toSummaries(response)) {
+                byId.put(summary.id(), summary);
+            }
+            List<JobSummaryResponse> ordered = new ArrayList<>();
+            for (UUID id : ids) {
+                JobSummaryResponse summary = byId.remove(id);
+                if (summary != null) {
+                    ordered.add(summary);
+                }
+            }
+            return ordered;
+        } catch (IOException | ElasticsearchException exception) {
             throw new InternalServerError("search_unavailable", "search_unavailable", null);
         }
     }
@@ -208,7 +251,7 @@ public class JobElasticsearchRepository {
         return fragments;
     }
 
-    private enum KeywordMode { EXACT, UNORDERED, FUZZY }
+    private enum KeywordMode { EXACT, COMBINED, FUZZY }
 
     /** More pins than there are wards (3 321) and provinces (34), so no pin is ever cut off. */
     static final int MAX_PINS = 4_000;
@@ -382,13 +425,11 @@ public class JobElasticsearchRepository {
     private void applyKeyword(BoolQuery.Builder bool, String keyword, KeywordMode mode) {
         if (keyword.isEmpty()) {
             bool.must(must -> must.matchAll(match -> match));
-        } else if (mode == KeywordMode.UNORDERED) {
-            // Every word in one title or one skill name, any order, at most one word apart: "lập trình viên
-            // java" finds "Java Developer" (the fields' search analyzer expands synonyms), while "toan ke" does
-            // not join the scattered "Thiết kế nội thất toàn quốc" the way a plain And match would.
-            bool.must(must -> must.disMax(disMax -> disMax
-                    .queries(query -> unorderedWords(query, "title", 3f, keyword))
-                    .queries(query -> unorderedWords(query, "skills.name", 2f, keyword))));
+        } else if (mode == KeywordMode.COMBINED) {
+            bool.must(must -> must.bool(either -> either
+                    .should(should -> exactKeyword(should, keyword, EXACT_BOOST_IN_COMBINED))
+                    .should(should -> unorderedKeyword(should, keyword))
+                    .minimumShouldMatch("1")));
         } else if (mode == KeywordMode.FUZZY) {
             // Fallback when the exact query finds nothing: tolerate typos in the fields people search by.
             // A non-zero prefix keeps "java" from matching "lava".
@@ -411,18 +452,39 @@ public class JobElasticsearchRepository {
                         .operator(Operator.And)));
             }
         } else {
-            bool.must(must -> must.multiMatch(match -> {
-                var builder = match.query(keyword)
-                        .fields("title^3", "company_name^2", "skills.name^2", "description", "locations");
-                // "kế toán" must stay together. Separate tokens match "thiết kế" plus "toàn thời gian".
-                if (keyword.indexOf(' ') >= 0) {
-                    builder.type(TextQueryType.Phrase);
-                } else {
-                    builder.operator(Operator.And);
-                }
-                return builder;
-            }));
+            bool.must(must -> exactKeyword(must, keyword, 1f));
         }
+    }
+
+    private ObjectBuilder<Query> exactKeyword(Query.Builder query, String keyword, float boost) {
+        return query.multiMatch(match -> {
+            var builder = match.query(keyword)
+                    .fields("title^3", "company_name^2", "skills.name^2", "description", "locations");
+            // "kế toán" must stay together. Separate tokens match "thiết kế" plus "toàn thời gian".
+            if (keyword.indexOf(' ') >= 0) {
+                builder.type(TextQueryType.Phrase);
+            } else {
+                builder.operator(Operator.And);
+            }
+            if (boost != 1f) {
+                builder.boost(boost);
+            }
+            if (searchAnalyzerOverride != null) {
+                builder.analyzer(searchAnalyzerOverride);
+            }
+            return builder;
+        });
+    }
+
+    /**
+     * Every word in one title or one skill name, any order, at most one word apart: "lập trình viên java"
+     * finds "Java Developer" (the fields' search analyzer expands synonyms), while "toan ke" does not join
+     * the scattered "Thiết kế nội thất toàn quốc" the way a plain And match would.
+     */
+    private ObjectBuilder<Query> unorderedKeyword(Query.Builder query, String keyword) {
+        return query.disMax(disMax -> disMax
+                .queries(inner -> unorderedWords(inner, "title", 3f, keyword))
+                .queries(inner -> unorderedWords(inner, "skills.name", 2f, keyword)));
     }
 
     /**
@@ -448,7 +510,13 @@ public class JobElasticsearchRepository {
         return query.intervals(intervals -> intervals
                 .field(field)
                 .boost(boost)
-                .match(match -> match.query(keyword).ordered(false).maxGaps(UNORDERED_MAX_GAPS)));
+                .match(match -> {
+                    match.query(keyword).ordered(false).maxGaps(UNORDERED_MAX_GAPS);
+                    if (searchAnalyzerOverride != null) {
+                        match.analyzer(searchAnalyzerOverride);
+                    }
+                    return match;
+                }));
     }
 
     private List<String> fuzzyTerms(String keyword) {
