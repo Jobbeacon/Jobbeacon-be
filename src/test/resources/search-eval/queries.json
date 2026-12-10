@@ -1,0 +1,528 @@
+[
+  {
+    "id": "p_java_vi",
+    "query": "lập trình viên java",
+    "group": "pair",
+    "pair_id": "java",
+    "intent": "Vị trí lập trình/phát triển phần mềm dùng Java là công việc chính"
+  },
+  {
+    "id": "p_java_en",
+    "query": "java developer",
+    "group": "pair",
+    "pair_id": "java",
+    "intent": "Vị trí lập trình/phát triển phần mềm dùng Java là công việc chính"
+  },
+  {
+    "id": "p_accountant_vi",
+    "query": "kế toán",
+    "group": "pair",
+    "pair_id": "accountant",
+    "intent": "Vị trí kế toán (kế toán viên, kế toán tổng hợp, kế toán trưởng...)"
+  },
+  {
+    "id": "p_accountant_en",
+    "query": "accountant",
+    "group": "pair",
+    "pair_id": "accountant",
+    "intent": "Vị trí kế toán (kế toán viên, kế toán tổng hợp, kế toán trưởng...)"
+  },
+  {
+    "id": "p_sales_vi",
+    "query": "nhân viên kinh doanh",
+    "group": "pair",
+    "pair_id": "sales",
+    "intent": "Vị trí kinh doanh/bán hàng, tìm kiếm khách hàng, đạt doanh số"
+  },
+  {
+    "id": "p_sales_en",
+    "query": "sales",
+    "group": "pair",
+    "pair_id": "sales",
+    "intent": "Vị trí kinh doanh/bán hàng, tìm kiếm khách hàng, đạt doanh số"
+  },
+  {
+    "id": "p_tester_vi",
+    "query": "kiểm thử phần mềm",
+    "group": "pair",
+    "pair_id": "tester",
+    "intent": "Vị trí kiểm thử phần mềm (QA/QC tester, manual hoặc automation)"
+  },
+  {
+    "id": "p_tester_en",
+    "query": "tester",
+    "group": "pair",
+    "pair_id": "tester",
+    "intent": "Vị trí kiểm thử phần mềm (QA/QC tester, manual hoặc automation)"
+  },
+  {
+    "id": "p_cs_vi",
+    "query": "chăm sóc khách hàng",
+    "group": "pair",
+    "pair_id": "cs",
+    "intent": "Vị trí chăm sóc/hỗ trợ khách hàng, customer service/support"
+  },
+  {
+    "id": "p_cs_en",
+    "query": "customer service",
+    "group": "pair",
+    "pair_id": "cs",
+    "intent": "Vị trí chăm sóc/hỗ trợ khách hàng, customer service/support"
+  },
+  {
+    "id": "p_hr_vi",
+    "query": "nhân sự",
+    "group": "pair",
+    "pair_id": "hr",
+    "intent": "Vị trí nhân sự (HR, tuyển dụng, C&B, HRBP)"
+  },
+  {
+    "id": "p_hr_en",
+    "query": "HR",
+    "group": "pair",
+    "pair_id": "hr",
+    "intent": "Vị trí nhân sự (HR, tuyển dụng, C&B, HRBP)"
+  },
+  {
+    "id": "p_marketing_vi",
+    "query": "tiếp thị",
+    "group": "pair",
+    "pair_id": "marketing",
+    "intent": "Vị trí marketing/tiếp thị (digital, content, brand...)"
+  },
+  {
+    "id": "p_marketing_en",
+    "query": "marketing",
+    "group": "pair",
+    "pair_id": "marketing",
+    "intent": "Vị trí marketing/tiếp thị (digital, content, brand...)"
+  },
+  {
+    "id": "p_data_analyst_vi",
+    "query": "phân tích dữ liệu",
+    "group": "pair",
+    "pair_id": "data_analyst",
+    "intent": "Vị trí phân tích dữ liệu (data analyst, BI analyst)"
+  },
+  {
+    "id": "p_data_analyst_en",
+    "query": "data analyst",
+    "group": "pair",
+    "pair_id": "data_analyst",
+    "intent": "Vị trí phân tích dữ liệu (data analyst, BI analyst)"
+  },
+  {
+    "id": "p_frontend_vi",
+    "query": "lập trình viên frontend",
+    "group": "pair",
+    "pair_id": "frontend",
+    "intent": "Vị trí lập trình giao diện web frontend (React, Vue, Angular...)"
+  },
+  {
+    "id": "p_frontend_en",
+    "query": "frontend developer",
+    "group": "pair",
+    "pair_id": "frontend",
+    "intent": "Vị trí lập trình giao diện web frontend (React, Vue, Angular...)"
+  },
+  {
+    "id": "p_swe_vi",
+    "query": "kỹ sư phần mềm",
+    "group": "pair",
+    "pair_id": "swe",
+    "intent": "Vị trí kỹ sư/lập trình viên phát triển phần mềm nói chung"
+  },
+  {
+    "id": "p_swe_en",
+    "query": "software engineer",
+    "group": "pair",
+    "pair_id": "swe",
+    "intent": "Vị trí kỹ sư/lập trình viên phát triển phần mềm nói chung"
+  },
+  {
+    "id": "p_pm_vi",
+    "query": "quản lý dự án",
+    "group": "pair",
+    "pair_id": "pm",
+    "intent": "Vị trí quản lý dự án (project manager)"
+  },
+  {
+    "id": "p_pm_en",
+    "query": "project manager",
+    "group": "pair",
+    "pair_id": "pm",
+    "intent": "Vị trí quản lý dự án (project manager)"
+  },
+  {
+    "id": "p_team_lead_vi",
+    "query": "trưởng nhóm",
+    "group": "pair",
+    "pair_id": "team_lead",
+    "intent": "Vị trí trưởng nhóm/team leader dẫn dắt một nhóm"
+  },
+  {
+    "id": "p_team_lead_en",
+    "query": "team leader",
+    "group": "pair",
+    "pair_id": "team_lead",
+    "intent": "Vị trí trưởng nhóm/team leader dẫn dắt một nhóm"
+  },
+  {
+    "id": "p_php_vi",
+    "query": "lập trình viên php",
+    "group": "pair",
+    "pair_id": "php",
+    "intent": "Vị trí lập trình viên dùng PHP (Laravel...) là chính"
+  },
+  {
+    "id": "p_php_en",
+    "query": "php developer",
+    "group": "pair",
+    "pair_id": "php",
+    "intent": "Vị trí lập trình viên dùng PHP (Laravel...) là chính"
+  },
+  {
+    "id": "p_intern_vi",
+    "query": "thực tập sinh",
+    "group": "pair",
+    "pair_id": "intern",
+    "intent": "Vị trí thực tập sinh/intern"
+  },
+  {
+    "id": "p_intern_en",
+    "query": "intern",
+    "group": "pair",
+    "pair_id": "intern",
+    "intent": "Vị trí thực tập sinh/intern"
+  },
+  {
+    "id": "p_civil_vi",
+    "query": "kỹ sư xây dựng",
+    "group": "pair",
+    "pair_id": "civil",
+    "intent": "Vị trí kỹ sư xây dựng/công trình dân dụng"
+  },
+  {
+    "id": "p_civil_en",
+    "query": "civil engineer",
+    "group": "pair",
+    "pair_id": "civil",
+    "intent": "Vị trí kỹ sư xây dựng/công trình dân dụng"
+  },
+  {
+    "id": "p_devops_vi",
+    "query": "kỹ sư devops",
+    "group": "pair",
+    "pair_id": "devops",
+    "intent": "Vị trí DevOps/SRE/kỹ sư hạ tầng CI/CD, cloud"
+  },
+  {
+    "id": "p_devops_en",
+    "query": "devops engineer",
+    "group": "pair",
+    "pair_id": "devops",
+    "intent": "Vị trí DevOps/SRE/kỹ sư hạ tầng CI/CD, cloud"
+  },
+  {
+    "id": "p_brse_vi",
+    "query": "kỹ sư cầu nối",
+    "group": "pair",
+    "pair_id": "brse",
+    "intent": "Vị trí kỹ sư cầu nối (Bridge SE), thường làm việc với Nhật"
+  },
+  {
+    "id": "p_brse_en",
+    "query": "BrSE",
+    "group": "pair",
+    "pair_id": "brse",
+    "intent": "Vị trí kỹ sư cầu nối (Bridge SE), thường làm việc với Nhật"
+  },
+  {
+    "id": "p_ai_vi",
+    "query": "kỹ sư AI",
+    "group": "pair",
+    "pair_id": "ai",
+    "intent": "Vị trí kỹ sư AI/ML phát triển mô hình hoặc ứng dụng AI"
+  },
+  {
+    "id": "p_ai_en",
+    "query": "AI engineer",
+    "group": "pair",
+    "pair_id": "ai",
+    "intent": "Vị trí kỹ sư AI/ML phát triển mô hình hoặc ứng dụng AI"
+  },
+  {
+    "id": "s_01",
+    "query": "python",
+    "group": "single",
+    "intent": "Công việc mà Python là kỹ năng/ngôn ngữ chính"
+  },
+  {
+    "id": "s_02",
+    "query": "react",
+    "group": "single",
+    "intent": "Công việc phát triển với React/ReactJS"
+  },
+  {
+    "id": "s_03",
+    "query": ".net",
+    "group": "single",
+    "intent": "Công việc lập trình .NET/C#"
+  },
+  {
+    "id": "s_04",
+    "query": "nodejs",
+    "group": "single",
+    "intent": "Công việc lập trình backend Node.js"
+  },
+  {
+    "id": "s_05",
+    "query": "golang",
+    "group": "single",
+    "intent": "Công việc lập trình Go/Golang"
+  },
+  {
+    "id": "s_06",
+    "query": "flutter",
+    "group": "single",
+    "intent": "Công việc phát triển mobile bằng Flutter"
+  },
+  {
+    "id": "s_07",
+    "query": "android",
+    "group": "single",
+    "intent": "Công việc phát triển ứng dụng Android"
+  },
+  {
+    "id": "s_08",
+    "query": "ios",
+    "group": "single",
+    "intent": "Công việc phát triển ứng dụng iOS"
+  },
+  {
+    "id": "s_09",
+    "query": "sql",
+    "group": "single",
+    "intent": "Công việc yêu cầu SQL/làm việc với cơ sở dữ liệu là trọng tâm"
+  },
+  {
+    "id": "s_10",
+    "query": "aws",
+    "group": "single",
+    "intent": "Công việc yêu cầu AWS/cloud AWS"
+  },
+  {
+    "id": "s_11",
+    "query": "business analyst",
+    "group": "single",
+    "intent": "Vị trí phân tích nghiệp vụ (BA)"
+  },
+  {
+    "id": "s_12",
+    "query": "product owner",
+    "group": "single",
+    "intent": "Vị trí product owner/quản lý sản phẩm"
+  },
+  {
+    "id": "s_13",
+    "query": "fullstack",
+    "group": "single",
+    "intent": "Vị trí lập trình fullstack"
+  },
+  {
+    "id": "s_14",
+    "query": "backend",
+    "group": "single",
+    "intent": "Vị trí lập trình backend"
+  },
+  {
+    "id": "s_15",
+    "query": "bán hàng",
+    "group": "single",
+    "intent": "Vị trí bán hàng/nhân viên bán hàng"
+  },
+  {
+    "id": "s_16",
+    "query": "hành chính",
+    "group": "single",
+    "intent": "Vị trí hành chính/văn phòng"
+  },
+  {
+    "id": "s_17",
+    "query": "ux ui",
+    "group": "single",
+    "intent": "Vị trí thiết kế UX/UI"
+  },
+  {
+    "id": "s_18",
+    "query": "unity",
+    "group": "single",
+    "intent": "Vị trí lập trình game Unity"
+  },
+  {
+    "id": "s_19",
+    "query": "embedded",
+    "group": "single",
+    "intent": "Vị trí lập trình nhúng (embedded)"
+  },
+  {
+    "id": "s_20",
+    "query": "bảo trì",
+    "group": "single",
+    "intent": "Vị trí bảo trì/bảo dưỡng máy móc, thiết bị"
+  },
+  {
+    "id": "s_21",
+    "query": "telesales",
+    "group": "single",
+    "intent": "Vị trí telesales/bán hàng qua điện thoại"
+  },
+  {
+    "id": "s_22",
+    "query": "thiết kế nội thất",
+    "group": "single",
+    "intent": "Vị trí thiết kế nội thất"
+  },
+  {
+    "id": "t_01",
+    "query": "ke toan",
+    "group": "typo",
+    "intent": "Vị trí kế toán (kế toán viên, kế toán tổng hợp, kế toán trưởng...)",
+    "label_key": "accountant"
+  },
+  {
+    "id": "t_02",
+    "query": "lap trinh vien java",
+    "group": "typo",
+    "intent": "Vị trí lập trình/phát triển phần mềm dùng Java là công việc chính",
+    "label_key": "java"
+  },
+  {
+    "id": "t_03",
+    "query": "nhan vien kinh doanh",
+    "group": "typo",
+    "intent": "Vị trí kinh doanh/bán hàng, tìm kiếm khách hàng, đạt doanh số",
+    "label_key": "sales"
+  },
+  {
+    "id": "t_04",
+    "query": "kiem thu phan mem",
+    "group": "typo",
+    "intent": "Vị trí kiểm thử phần mềm (QA/QC tester, manual hoặc automation)",
+    "label_key": "tester"
+  },
+  {
+    "id": "t_05",
+    "query": "javs developer",
+    "group": "typo",
+    "intent": "Vị trí lập trình/phát triển phần mềm dùng Java là công việc chính",
+    "label_key": "java"
+  },
+  {
+    "id": "t_06",
+    "query": "pyhton",
+    "group": "typo",
+    "intent": "Công việc mà Python là kỹ năng/ngôn ngữ chính",
+    "label_key": "s_01"
+  },
+  {
+    "id": "t_07",
+    "query": "markting",
+    "group": "typo",
+    "intent": "Vị trí marketing/tiếp thị (digital, content, brand...)",
+    "label_key": "marketing"
+  },
+  {
+    "id": "t_08",
+    "query": "accountan",
+    "group": "typo",
+    "intent": "Vị trí kế toán (kế toán viên, kế toán tổng hợp, kế toán trưởng...)",
+    "label_key": "accountant"
+  },
+  {
+    "id": "t_09",
+    "query": "devlopper",
+    "group": "typo",
+    "intent": "Vị trí kỹ sư/lập trình viên phát triển phần mềm nói chung",
+    "label_key": "swe"
+  },
+  {
+    "id": "t_10",
+    "query": "tuyen dung",
+    "group": "typo",
+    "intent": "Vị trí nhân sự (HR, tuyển dụng, C&B, HRBP)",
+    "label_key": "hr"
+  },
+  {
+    "id": "n_01",
+    "query": "phi công",
+    "group": "negative",
+    "intent": "Vị trí phi công lái máy bay (không phải bán vé/ticketing hàng không)"
+  },
+  {
+    "id": "n_02",
+    "query": "giáo viên mầm non",
+    "group": "negative",
+    "intent": "Vị trí giáo viên mầm non/nuôi dạy trẻ ở trường mầm non (không phải giáo viên tiếng Anh, STEM, trợ giảng)"
+  },
+  {
+    "id": "n_03",
+    "query": "dược sĩ",
+    "group": "negative",
+    "intent": "Vị trí dược sĩ (nhà thuốc, bệnh viện, công ty dược) cần bằng dược"
+  },
+  {
+    "id": "n_04",
+    "query": "aerospace engineer",
+    "group": "negative",
+    "intent": "Vị trí kỹ sư hàng không/vũ trụ (thiết kế, bảo dưỡng máy bay)"
+  },
+  {
+    "id": "n_05",
+    "query": "kỹ sư dầu khí",
+    "group": "negative",
+    "intent": "Vị trí kỹ sư dầu khí (khoan, khai thác, lọc hóa dầu)"
+  },
+  {
+    "id": "n_06",
+    "query": "haskell developer",
+    "group": "negative",
+    "intent": "Vị trí lập trình dùng Haskell là ngôn ngữ chính"
+  },
+  {
+    "id": "n_07",
+    "query": "kỹ sư hạt nhân",
+    "group": "negative",
+    "intent": "Vị trí kỹ sư điện hạt nhân/vật lý hạt nhân"
+  },
+  {
+    "id": "n_08",
+    "query": "nhiếp ảnh gia",
+    "group": "negative",
+    "intent": "Vị trí nhiếp ảnh gia/thợ chụp ảnh chuyên nghiệp"
+  },
+  {
+    "id": "n_09",
+    "query": "personal trainer",
+    "group": "negative",
+    "intent": "Vị trí huấn luyện viên thể hình/PT tại phòng gym"
+  },
+  {
+    "id": "n_10",
+    "query": "thuyền trưởng",
+    "group": "negative",
+    "intent": "Vị trí thuyền trưởng/sĩ quan điều khiển tàu biển"
+  },
+  {
+    "id": "n_11",
+    "query": "ca sĩ",
+    "group": "negative",
+    "intent": "Vị trí ca sĩ/nghệ sĩ biểu diễn âm nhạc"
+  },
+  {
+    "id": "n_12",
+    "query": "thời tiết hôm nay",
+    "group": "negative",
+    "intent": "Không phải tìm việc (hỏi thời tiết); không job nào phù hợp"
+  }
+]

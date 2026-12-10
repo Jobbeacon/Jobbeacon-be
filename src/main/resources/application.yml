@@ -168,6 +168,15 @@ app:
     suggest:
       # Search-box autocomplete answers (/api/v1/jobs/suggest) cached in Redis per accent-free query and size.
       cache-ttl: ${SEARCH_SUGGEST_CACHE_TTL:PT10M}
+    # Keyword search mixing Elasticsearch with job vectors (pgvector) by RRF; only for relevance sort and non-exact.
+    hybrid:
+      enabled: ${SEARCH_HYBRID_ENABLED:true}
+      lexical-depth: ${SEARCH_HYBRID_LEXICAL_DEPTH:100}
+      vector-depth: ${SEARCH_HYBRID_VECTOR_DEPTH:100}
+      min-similarity: ${SEARCH_HYBRID_MIN_SIMILARITY:0.65}
+      rrf-k: ${SEARCH_HYBRID_RRF_K:60}
+      embed-timeout: ${SEARCH_HYBRID_EMBED_TIMEOUT:PT2S}
+      query-cache-ttl: ${SEARCH_HYBRID_QUERY_CACHE_TTL:P7D}
   user-contact:
     # Resends user.upserted for every user at startup (UserContactBackfillRunner). Turn on once, then back off.
     backfill-on-startup: ${USER_CONTACT_BACKFILL_ON_STARTUP:false}

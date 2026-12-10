@@ -15,6 +15,7 @@ import com.jobbeacon.graph.GraphSyncOutboxService;
 import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobElasticsearchRepository;
 import com.jobbeacon.repository.SemanticEmbeddingRepository;
+import com.jobbeacon.search.HybridSearchService;
 import com.jobbeacon.search.JobSearchOutboxService;
 import com.jobbeacon.service.impl.JobDeduplicationServiceImpl;
 import com.jobbeacon.service.impl.JobServiceImpl;
@@ -104,6 +105,8 @@ class JobPostingDedupIT {
   private LocationMappingService locationMappingService;
   @MockBean
   private JobElasticsearchRepository jobElasticsearchRepository;
+  @MockBean
+  private HybridSearchService hybridSearchService;
 
   @BeforeEach
   void setUp() {

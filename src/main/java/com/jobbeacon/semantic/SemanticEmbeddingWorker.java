@@ -23,8 +23,9 @@ import java.util.UUID;
 
 /**
  * Embeds what jobs are about and what candidates look for, so that the recommendation service can compare them by
- * meaning. Works through the rows marked stale (changed, new, or from before the tables existed); a run stops at the
- * first failure, since Gemini failing for one text usually fails for the next, and the failed row waits longer each time.
+ * meaning (job vectors also serve search). Works through the rows marked stale (changed, new, or from before the tables
+ * existed); each side stops at its first failure, since Gemini failing for one text usually fails for the next, and the
+ * failed row waits longer each time. A failure on one side does not hold back the other.
  */
 @Slf4j
 @Component
@@ -50,23 +51,21 @@ public class SemanticEmbeddingWorker {
     @Scheduled(fixedDelayString = "${app.semantic-matching.interval}", initialDelayString = "${app.semantic-matching.interval}")
     public void run() {
         repository.addMissing(model);
-        // Candidates first: there are few, and without theirs no job vector is of use to them.
-        if (embedCandidates()) {
-            embedJobs();
-        }
+        // Candidates first: there are few. Jobs run regardless, since search uses their vectors too.
+        embedCandidates();
+        embedJobs();
     }
 
-    private boolean embedCandidates() {
+    private void embedCandidates() {
         for (Pending candidate : repository.findPendingCandidates(batchSize)) {
             UUID userId = candidate.id();
             UserJobPreference preference = userJobPreferenceRepository.findByUserId(userId).orElse(null);
             CvProfile cv = cvProfileRepository.findByUserId(userId).orElse(null);
             String text = SemanticTexts.candidate(preference, cv, repository.findCandidateSkills(userId));
             if (!embed(Kind.CANDIDATE, userId, candidate.state(), text, CANDIDATE_TASK_TYPE)) {
-                return false;
+                return;
             }
         }
-        return true;
     }
 
     private void embedJobs() {

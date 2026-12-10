@@ -97,15 +97,32 @@ class SemanticEmbeddingWorkerTest {
   }
 
   @Test
-  void aFailureIsCountedAndEndsTheRun() {
+  void aCandidateFailureIsCountedButJobsAreStillEmbedded() {
     UUID user = candidateWithCv("Tester");
-    job("Tester", NEW);
-    when(embeddings.embed(anyString(), anyString())).thenThrow(new IllegalStateException("down"));
+    PendingJob job = job("Automation Tester", NEW);
+    when(embeddings.embed(anyString(), eq(SemanticEmbeddingWorker.CANDIDATE_TASK_TYPE)))
+        .thenThrow(new IllegalStateException("down"));
+    when(embeddings.embed(anyString(), eq(SemanticEmbeddingWorker.JOB_TASK_TYPE))).thenReturn(VECTOR);
 
     worker.run();
 
     verify(repository).countFailure(Kind.CANDIDATE, user);
-    verify(repository, never()).findPendingJobs(50);
+    verify(repository).save(eq(Kind.JOB), eq(job.id()), any(), eq(VECTOR), eq(MODEL), anyString());
+  }
+
+  @Test
+  void aJobFailureIsCountedAndEndsTheJobsOfTheRun() {
+    when(repository.findPendingCandidates(50)).thenReturn(List.of());
+    PendingJob first = new PendingJob(UUID.randomUUID(), "First", null, List.of(), List.of(), NEW);
+    PendingJob second = new PendingJob(UUID.randomUUID(), "Second", null, List.of(), List.of(), NEW);
+    when(repository.findPendingJobs(50)).thenReturn(List.of(first, second));
+    when(embeddings.embed(anyString(), anyString())).thenThrow(new IllegalStateException("down"));
+
+    worker.run();
+
+    verify(repository).countFailure(Kind.JOB, first.id());
+    verify(repository, never()).countFailure(Kind.JOB, second.id());
+    verify(embeddings, never()).embed("Job title: Second", SemanticEmbeddingWorker.JOB_TASK_TYPE);
   }
 
   private UUID candidateWithCv(String title) {
