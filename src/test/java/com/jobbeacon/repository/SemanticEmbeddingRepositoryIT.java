@@ -58,9 +58,9 @@ class SemanticEmbeddingRepositoryIT {
   }
 
   @Test
-  void whatExistedBeforeIsAddedButNotExpiredJobsOrUsersWithNothingToCompare() {
+  void whatExistedBeforeIsAddedIncludingExpiredJobsButNotUsersWithNothingToCompare() {
     UUID open = job("Kế toán", null);
-    job("Old", "now() - interval '1 day'");
+    UUID expired = job("Old", "now() - interval '1 day'");
     UUID withCv = user();
     jdbc.update("insert into cv_profile (id, user_id) values (?, ?)", UUID.randomUUID(), withCv);
     UUID withTitles = user();
@@ -73,7 +73,8 @@ class SemanticEmbeddingRepositoryIT {
 
     repository.addMissing(MODEL);
 
-    assertThat(jdbc.queryForList("select job_id from job_embedding where stale", UUID.class)).containsExactly(open);
+    assertThat(jdbc.queryForList("select job_id from job_embedding where stale", UUID.class))
+        .containsExactlyInAnyOrder(open, expired);
     assertThat(jdbc.queryForList("select user_id from candidate_embedding where stale", UUID.class))
         .containsExactlyInAnyOrder(withCv, withTitles);
   }
@@ -95,6 +96,19 @@ class SemanticEmbeddingRepositoryIT {
     assertThat(pending.skills()).containsExactly("Java", "Spring");
     assertThat(pending.categories()).containsExactly("IT/Backend");
     assertThat(pending.state().textHash()).isNull();
+  }
+
+  @Test
+  void pendingJobsIncludeExpiredOnesAfterOpenOnesNewestFirst() {
+    UUID expiredNew = job("Expired new", "now() - interval '1 day'");
+    UUID openOld = job("Open old", null);
+    UUID openNew = job("Open new", "now() + interval '1 day'");
+    jdbc.update("update job set posted_date = now() where id in (?, ?)", expiredNew, openNew);
+    jdbc.update("update job set posted_date = now() - interval '10 days' where id = ?", openOld);
+    repository.addMissing(MODEL);
+
+    assertThat(repository.findPendingJobs(10)).extracting(PendingJob::id)
+        .containsExactly(openNew, openOld, expiredNew);
   }
 
   @Test

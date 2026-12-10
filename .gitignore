@@ -33,3 +33,5 @@ docs/
 CLAUDE.md
 .claude/
 .work/
+
+__pycache__/
