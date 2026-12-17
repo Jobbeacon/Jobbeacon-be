@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -71,6 +72,10 @@ public class DeterministicExtractor {
       EnumSet.of(Section.EXPERIENCE, Section.EDUCATION, Section.SKILLS, Section.CONTACT);
 
   private static final Map<String, Heading> HEADINGS = buildHeadings();
+  /** Same headings keyed without spaces, for letter-spaced titles. */
+  private static final Map<String, Heading> SPACED_HEADINGS = HEADINGS.entrySet().stream()
+      .collect(Collectors.toUnmodifiableMap(e -> e.getKey().replace(" ", ""), Map.Entry::getValue, (a, b) -> a));
+  private static final int MIN_SPACED_HEADING_LETTERS = 4;
 
   // ---- regex on original text ----
   private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}");
@@ -181,7 +186,7 @@ public class DeterministicExtractor {
         guessFullName(scan.lines().getOrDefault(Section.HEADER, List.of())));
     Map<String, SkillRef> index = skillLookupService.nameIndex();
     List<SkillMatch> skills = new ArrayList<>(
-        matchSkills(skillSourceLines(lines, scan.ignoredLine()), scan.skillsLine(), index).values());
+        matchSkills(skillSourceLines(lines, scan.skillsLine()), scan.skillsLine(), index).values());
     List<ExperienceBlock> blocks = buildExperienceBlocks(
         scan.lines().getOrDefault(Section.EXPERIENCE, List.of()), index);
     List<CvParsedPayload.Education> educations =
@@ -539,21 +544,30 @@ public class DeterministicExtractor {
   }
 
   /** {@code skillsLine[i]} is true when {@code lines.get(i)} holds content of the SKILLS section. */
-  /** Sections whose prose ("quản lý nợ công" in an award title) yields false skill matches. */
-  private static final Set<Section> NO_SKILL_SECTIONS =
-      EnumSet.of(Section.AWARDS, Section.ACTIVITIES, Section.INTERESTS);
-
-  /** Lines blanked where {@code ignored} is set, so the gazetteer skips them (indexes are kept). */
-  private static List<String> skillSourceLines(List<String> lines, boolean[] ignored) {
+  /**
+   * Profile skills come from the SKILLS section only: prose elsewhere names domains, not skills
+   * ("Factory Management System focusing on Production Planning", a major, an award title). Other
+   * lines are blanked so the gazetteer skips them (indexes are kept).
+   */
+  private static List<String> skillSourceLines(List<String> lines, boolean[] skillsLine) {
     List<String> out = new ArrayList<>(lines.size());
     for (int i = 0; i < lines.size(); i++) {
-      out.add(i < ignored.length && ignored[i] ? "" : lines.get(i));
+      out.add(skillsLine[i] ? lines.get(i) : "");
     }
     return out;
   }
 
+  /**
+   * "Technologies:" / "Công nghệ: Java" inside a project or a job is a label of that entry, not the
+   * start of the SKILLS section (which would swallow every following line).
+   */
+  private static boolean isEntryLabel(String line, HeadingMatch heading, Section current) {
+    return heading.section() == Section.SKILLS && line.indexOf(':') >= 0
+        && (current == Section.PROJECTS || current == Section.EXPERIENCE);
+  }
+
   private record SectionScan(Map<Section, List<String>> lines, int viHeadings, int enHeadings,
-                             int columnMergedHeadings, boolean[] skillsLine, boolean[] ignoredLine) {
+                             int columnMergedHeadings, boolean[] skillsLine) {
   }
 
   private static SectionScan scanSections(List<String> lines) {
@@ -562,7 +576,6 @@ public class DeterministicExtractor {
     Set<Section> enSeen = EnumSet.noneOf(Section.class);
     int columnMerged = 0;
     boolean[] skillsLine = new boolean[lines.size()];
-    boolean[] ignoredLine = new boolean[lines.size()];
     Section current = Section.HEADER;
     for (int i = 0; i < lines.size(); i++) {
       String line = lines.get(i);
@@ -570,10 +583,9 @@ public class DeterministicExtractor {
         continue;
       }
       HeadingMatch heading = detectHeading(line);
-      if (heading == null) {
+      if (heading == null || isEntryLabel(line, heading, current)) {
         bySection.computeIfAbsent(current, s -> new ArrayList<>()).add(line);
         skillsLine[i] = current == Section.SKILLS;
-        ignoredLine[i] = NO_SKILL_SECTIONS.contains(current);
         continue;
       }
       current = heading.section();
@@ -585,13 +597,9 @@ public class DeterministicExtractor {
       if (heading.inline() != null) {
         bySection.get(current).add(heading.inline());
         skillsLine[i] = current == Section.SKILLS;
-        ignoredLine[i] = NO_SKILL_SECTIONS.contains(current);
-      } else {
-        // A bare heading ("KINH NGHIỆM LÀM VIỆC") is not skill evidence.
-        ignoredLine[i] = true;
       }
     }
-    return new SectionScan(bySection, viSeen.size(), enSeen.size(), columnMerged, skillsLine, ignoredLine);
+    return new SectionScan(bySection, viSeen.size(), enSeen.size(), columnMerged, skillsLine);
   }
 
   /** Returns the heading on this line, or null. Case- and diacritic-insensitive. */
@@ -622,6 +630,11 @@ public class DeterministicExtractor {
       return null;
     }
     String[] words = norm.split(" ");
+    if (words.length >= MIN_SPACED_HEADING_LETTERS && norm.length() == 2 * words.length - 1) {
+      // Letter-spaced heading ("K Ỹ  N Ă N G"): every token is one letter, word breaks are lost.
+      Heading spaced = SPACED_HEADINGS.get(norm.replace(" ", ""));
+      return spaced == null ? null : new HeadingMatch(spaced.section(), spaced.vi(), false, null);
+    }
     if (words.length > MAX_HEADING_WORDS) {
       return null;
     }

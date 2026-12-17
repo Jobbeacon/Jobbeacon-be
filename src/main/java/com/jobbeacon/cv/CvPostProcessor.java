@@ -75,7 +75,17 @@ public class CvPostProcessor {
    * @param rawText       CV text the extraction was run on, used for cross-checking
    */
   public CvPostProcessResult process(CvParsedPayload model, CvParsedPayload deterministic, String rawText) {
+    return process(model, deterministic, rawText, null);
+  }
+
+  /**
+   * @param skillsText text of the CV's skills section: model skills not written in it are dropped;
+   *                   null or blank when the section was not found (no such check)
+   */
+  public CvPostProcessResult process(CvParsedPayload model, CvParsedPayload deterministic, String rawText,
+                                     String skillsText) {
     RawText raw = new RawText(rawText);
+    RawText skillsSection = skillsText == null || skillsText.isBlank() ? null : new RawText(skillsText);
     CvParsedPayload m = model == null ? CvParsedPayload.empty() : model;
     CvParsedPayload d = deterministic == null ? CvParsedPayload.empty() : deterministic;
     List<String> dropped = new ArrayList<>();
@@ -113,6 +123,10 @@ public class CvPostProcessor {
       }
       if (!raw.containsToken(name)) {
         hallucinated++;
+        dropped.add("skills[" + i + "]");
+        continue;
+      }
+      if (skillsSection != null && !skillsSection.containsToken(name)) {
         dropped.add("skills[" + i + "]");
         continue;
       }

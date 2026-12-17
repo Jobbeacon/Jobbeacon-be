@@ -55,16 +55,18 @@ public class HybridSearchService {
         this.rrfK = rrfK;
     }
 
-    /** Hybrid when enabled and applicable (keyword, relevance sort, not exact); otherwise the lexical search. */
+    /**
+     * Hybrid when enabled and applicable (keyword, explicit relevance sort, not exact); otherwise the lexical search.
+     * No sort_by means newest first (as in the Elasticsearch search), so it stays lexical.
+     */
     public JobSearchPageResponse search(JobSearchRequest request) {
         return searchHybrid(request, applies(request) ? Mode.HYBRID : Mode.LEXICAL);
     }
 
     boolean applies(JobSearchRequest request) {
-        String sortBy = request.getSortBy();
         return enabled
                 && request.getKeyword() != null && !request.getKeyword().isBlank()
-                && (sortBy == null || sortBy.isBlank() || "relevance".equals(sortBy))
+                && "relevance".equals(request.getSortBy())
                 && !Boolean.TRUE.equals(request.getExact());
     }
 
@@ -146,18 +148,9 @@ public class HybridSearchService {
         return content;
     }
 
-    /** Lexical page 1 with lexical-depth hits; the caller's page/size are restored afterwards. */
+    /** The first lexical-depth lexical hits, whatever page the caller asked for; the request is not modified. */
     private JobSearchPageResponse lexicalTop(JobSearchRequest request) {
-        int page = request.getPage();
-        int size = request.getSize();
-        try {
-            request.setPage(1);
-            request.setSize(lexicalDepth);
-            return jobElasticsearchRepository.search(request);
-        } finally {
-            request.setPage(page);
-            request.setSize(size);
-        }
+        return jobElasticsearchRepository.searchRange(request, 0, lexicalDepth);
     }
 
     /** Semantic candidates passing the request filters, closest first; empty Optional when the keyword could not be embedded. */

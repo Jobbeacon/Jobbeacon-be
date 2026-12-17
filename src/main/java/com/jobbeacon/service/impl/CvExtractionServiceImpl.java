@@ -320,7 +320,8 @@ public class CvExtractionServiceImpl implements CvExtractionService {
   ) {
     long postStart = System.nanoTime();
     CvPostProcessResult post = postProcessor.process(
-        model == null ? null : model.payload(), det == null ? null : det.toPartialPayload(), crossCheckText);
+        model == null ? null : model.payload(), det == null ? null : det.toPartialPayload(), crossCheckText,
+        det == null ? null : det.sections().get(DeterministicResult.Section.SKILLS));
     stats.postMs = elapsedMs(postStart);
     stats.hallucinated = post.hallucinatedSkillCount();
 

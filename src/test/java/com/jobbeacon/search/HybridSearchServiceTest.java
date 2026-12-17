@@ -18,11 +18,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -59,7 +59,14 @@ class HybridSearchServiceTest {
         request.setKeyword(keyword);
         request.setPage(1);
         request.setSize(10);
+        request.setSortBy("relevance");
         return request;
+    }
+
+    /** Lexical top-N read by hybrid search (searchRange from 0) and the plain lexical search. */
+    private void lexicalReturns(JobSearchPageResponse response) {
+        when(es.search(any())).thenReturn(response);
+        when(es.searchRange(any(), eq(0L), anyInt())).thenReturn(response);
     }
 
     private void semanticReturns(List<JobSummaryResponse> semantic) {
@@ -73,7 +80,7 @@ class HybridSearchServiceTest {
     void fusesAndCountsUnionWhenLexicalFitsDepth() {
         List<JobSummaryResponse> lexical = jobs(3);
         List<JobSummaryResponse> semantic = List.of(lexical.get(2), job(UUID.randomUUID()));
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(lexical, 3));
+        lexicalReturns(JobSearchPageResponse.exact(lexical, 3));
         semanticReturns(semantic);
 
         JobSearchRequest request = request("java");
@@ -88,7 +95,7 @@ class HybridSearchServiceTest {
     @Test
     void totalAddsSemanticOnlyWhenLexicalExceedsDepth() {
         List<JobSummaryResponse> lexical = jobs(100);
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(lexical, 500));
+        lexicalReturns(JobSearchPageResponse.exact(lexical, 500));
         semanticReturns(List.of(lexical.get(0), job(UUID.randomUUID()), job(UUID.randomUUID())));
 
         JobSearchPageResponse result = service.search(request("java"));
@@ -100,7 +107,7 @@ class HybridSearchServiceTest {
     @Test
     void fuzzyKeptOnlyWhenSemanticEmpty() {
         List<JobSummaryResponse> lexical = jobs(2);
-        when(es.search(any())).thenReturn(new JobSearchPageResponse(lexical, 2, true, "java"));
+        lexicalReturns(new JobSearchPageResponse(lexical, 2, true, "java"));
         semanticReturns(List.of());
         JobSearchPageResponse kept = service.search(request("jvaa"));
         assertThat(kept.isFuzzy()).isTrue();
@@ -115,7 +122,7 @@ class HybridSearchServiceTest {
     @Test
     void semanticFailureReturnsLexical() {
         List<JobSummaryResponse> lexical = jobs(3);
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(lexical, 3));
+        lexicalReturns(JobSearchPageResponse.exact(lexical, 3));
         when(embeddings.embed(anyString())).thenReturn(Optional.of(new float[]{1f}));
         when(vectors.nearest(any(), anyString(), anyInt(), anyDouble())).thenThrow(new RuntimeException("db down"));
 
@@ -128,25 +135,29 @@ class HybridSearchServiceTest {
 
     @Test
     void embeddingUnavailableOnDeepPageRequeriesLexical() {
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(jobs(100), 500));
+        lexicalReturns(JobSearchPageResponse.exact(jobs(100), 500));
         when(embeddings.embed(anyString())).thenReturn(Optional.empty());
         JobSearchRequest request = request("java");
         request.setPage(20);
 
         service.search(request);
 
-        verify(es, times(2)).search(any());
+        verify(es).searchRange(any(), eq(0L), eq(100));
+        verify(es).search(any());
     }
 
     @Test
     void notAppliedForExactSortOrDisabled() {
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(List.of(), 0));
+        lexicalReturns(JobSearchPageResponse.exact(List.of(), 0));
         JobSearchRequest exact = request("java");
         exact.setExact(true);
         service.search(exact);
         JobSearchRequest sorted = request("java");
         sorted.setSortBy("posted_date");
         service.search(sorted);
+        JobSearchRequest defaultSort = request("java");
+        defaultSort.setSortBy(null);
+        service.search(defaultSort);
         new HybridSearchService(es, vectors, embeddings, false, 100, 100, 0.6, 60).search(request("java"));
         service.search(request(" "));
 
@@ -165,12 +176,13 @@ class HybridSearchServiceTest {
         assertThat(result.getAmount()).isEqualTo(12);
         assertThat(result.getContent()).hasSize(2);
         verify(es, never()).search(any());
+        verify(es, never()).searchRange(any(), anyLong(), anyInt());
     }
 
     @Test
     void pagePastFusedHeadContinuesWithLexicalTail() {
         List<JobSummaryResponse> lexical = jobs(100);
-        when(es.search(any())).thenReturn(JobSearchPageResponse.exact(lexical, 500));
+        lexicalReturns(JobSearchPageResponse.exact(lexical, 500));
         JobSummaryResponse semanticOnly = job(UUID.randomUUID());
         semanticReturns(List.of(lexical.get(0), semanticOnly));
         // Fused head = 101 jobs; page 11 (size 10) = head[100] + 9 lexical jobs from offset 100.
