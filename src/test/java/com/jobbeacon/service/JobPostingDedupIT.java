@@ -14,6 +14,7 @@ import com.jobbeacon.dto.message.JobPostingMessage;
 import com.jobbeacon.graph.GraphSyncOutboxService;
 import com.jobbeacon.recrawl.BackoffEngine;
 import com.jobbeacon.repository.JobElasticsearchRepository;
+import com.jobbeacon.repository.JobEnrichmentRepository;
 import com.jobbeacon.repository.SemanticEmbeddingRepository;
 import com.jobbeacon.search.HybridSearchService;
 import com.jobbeacon.search.JobSearchOutboxService;
@@ -58,7 +59,7 @@ import org.testcontainers.utility.DockerImageName;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Import({JobServiceImpl.class, JobDeduplicationServiceImpl.class, JobSearchOutboxService.class, GraphSyncOutboxService.class,
-    SemanticEmbeddingRepository.class, BackoffEngine.class})
+    SemanticEmbeddingRepository.class, BackoffEngine.class, JobEnrichmentRepository.class})
 @EnableConfigurationProperties(JobDedupProperties.class)
 // Each message commits on its own, as it does behind the RabbitMQ listener.
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -128,6 +129,30 @@ class JobPostingDedupIT {
     assertThat(searchOps()).containsExactly("c");
     // Marked in the same transaction, before JPA wrote the job: the foreign key is only checked at commit.
     assertThat(jdbc.queryForObject("select stale from job_embedding", Boolean.class)).isTrue();
+  }
+
+  @Test
+  void postingSavedWhileGeminiIsUnavailableIsLeftForEnrichment() {
+    when(skillResolutionService.resolveJobSkills(any()))
+        .thenReturn(new SkillResolutionService.JobSkills(new HashSet<>(), List.of("Kotlin", "Ktor"), true));
+    when(categoryClassificationService.classify(any(JobPostingMessage.class)))
+        .thenReturn(CategoryClassificationService.Outcome.of(CategoryClassificationService.Outcome.Status.UNAVAILABLE));
+
+    jobService.processJobPostingMessage(posting(JV, CRAWLED).industry("IT").build());
+
+    assertThat(count("job")).isOne();
+    assertThat(searchOps()).containsExactly("c");
+    Map<String, Object> pending = jdbc.queryForMap(
+        "select job_id, category_pending, industry, array_to_string(raw_skills, '|') as skills from job_enrichment_pending");
+    assertThat(pending).containsEntry("job_id", jdbc.queryForObject("select id from job", UUID.class))
+        .containsEntry("category_pending", true).containsEntry("industry", "IT").containsEntry("skills", "Kotlin|Ktor");
+  }
+
+  @Test
+  void postingWithNothingMissingLeavesNoEnrichmentRow() {
+    jobService.processJobPostingMessage(posting(JV, CRAWLED).build());
+
+    assertThat(count("job_enrichment_pending")).isZero();
   }
 
   @Test
