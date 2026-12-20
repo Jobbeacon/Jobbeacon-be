@@ -73,6 +73,11 @@ app:
   rabbitmq:
     job-posting:
       queue: job-posting.parsed
+      # Consumers of the queue. Gemini is not waited for (see job-enrichment), so one consumer handles a posting in a
+      # few database round trips. More than one drains a backlog faster, but two postings of a company not seen yet
+      # can then create it twice (company names have no unique constraint), and cross-site duplicates handled at the
+      # same moment can be missed. Keep it below the connection pool (Hikari: 10 by default).
+      concurrency: ${JOB_POSTING_CONCURRENCY:1}
     events:
       exchange: ${EVENTS_EXCHANGE:jobbeacon.events}
     recrawl-request:
@@ -99,6 +104,8 @@ app:
     request-timeout: ${GEMINI_REQUEST_TIMEOUT:30s}
     # Background calls start no new request, on any model or key, after this.
     total-timeout: ${GEMINI_TOTAL_TIMEOUT:90s}
+    # A key whose daily quota is used up (429 with a "PerDay" quota) is not tried again for this long.
+    daily-quota-cooldown: ${GEMINI_DAILY_QUOTA_COOLDOWN:10m}
     retry:
       max-retries: ${GEMINI_RETRY_MAX_RETRIES:5}
       initial-delay-ms: ${GEMINI_RETRY_INITIAL_DELAY_MS:2000}
@@ -145,6 +152,14 @@ app:
     interval: ${SEMANTIC_MATCHING_INTERVAL:PT30S}
     # Candidates and jobs embedded per run, each.
     batch-size: ${SEMANTIC_MATCHING_BATCH_SIZE:50}
+  # Category and new skills of crawled jobs saved while Gemini could not be used (quota, overload), filled in later.
+  job-enrichment:
+    enabled: ${JOB_ENRICHMENT_ENABLED:true}
+    interval: ${JOB_ENRICHMENT_INTERVAL:PT1M}
+    # Jobs per run. A run stops as soon as Gemini is unavailable.
+    batch-size: ${JOB_ENRICHMENT_BATCH_SIZE:50}
+    # Failures other than Gemini being unavailable (e.g. a text Gemini rejects) before a job is left as it is.
+    max-attempts: ${JOB_ENRICHMENT_MAX_ATTEMPTS:5}
   skill-resolution:
     min-similarity: ${SKILL_RESOLUTION_MIN_SIMILARITY:0.7}
     top-k: ${SKILL_RESOLUTION_TOP_K:10}

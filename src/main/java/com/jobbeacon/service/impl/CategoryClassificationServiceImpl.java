@@ -1,6 +1,7 @@
 package com.jobbeacon.service.impl;
 
 import com.jobbeacon.client.GeminiEmbeddingClient;
+import com.jobbeacon.client.GeminiRetryExecutor.GeminiUnavailableException;
 import com.jobbeacon.dto.message.JobPostingMessage;
 import com.jobbeacon.entity.Category;
 import com.jobbeacon.repository.CategoryRepository;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,21 +46,36 @@ public class CategoryClassificationServiceImpl implements CategoryClassification
     }
 
     @Override
-    public Optional<Category> classifyDeepestCategory(JobPostingMessage message) {
-        String embeddingText = buildEmbeddingText(message);
+    public Outcome classify(JobPostingMessage message) {
+        return classify(message.getTitle(), message.getSkills(), message.getIndustry(), message.getDescription());
+    }
+
+    @Override
+    public Outcome classify(String title, Collection<String> skills, String industry, String description) {
+        String embeddingText = buildEmbeddingText(title, skills, industry, description);
         if (embeddingText.isBlank()) {
-            log.warn("Skip category classification: empty embedding text for job '{}'", message.getTitle());
-            return Optional.empty();
+            log.warn("Skip category classification: empty embedding text for job '{}'", title);
+            return Outcome.of(Outcome.Status.UNCLASSIFIED);
         }
 
+        // Not waited for: a posting is saved at once, and its category is chosen later if Gemini cannot be used now.
         float[] jobEmbedding;
         try {
-            jobEmbedding = geminiEmbeddingClient.embed(embeddingText, TASK_TYPE);
+            jobEmbedding = geminiEmbeddingClient.embedFailFast(embeddingText, TASK_TYPE);
+        } catch (GeminiUnavailableException e) {
+            log.debug("Gemini unavailable: category of '{}' is chosen later", title);
+            return Outcome.of(Outcome.Status.UNAVAILABLE);
         } catch (Exception e) {
-            log.error("Failed to generate job embedding for '{}'. Skip category classification.", message.getTitle(), e);
-            return Optional.empty();
+            log.error("Failed to generate job embedding for '{}'. Category is chosen later.", title, e);
+            return Outcome.of(Outcome.Status.FAILED);
         }
 
+        return deepestCategory(jobEmbedding)
+                .map(Outcome::classified)
+                .orElseGet(() -> Outcome.of(Outcome.Status.UNCLASSIFIED));
+    }
+
+    private Optional<Category> deepestCategory(float[] jobEmbedding) {
         Category selected = null;
         UUID parentId = null;
         Pageable top2 = PageRequest.of(0, 2);
@@ -97,15 +114,13 @@ public class CategoryClassificationServiceImpl implements CategoryClassification
         return Optional.ofNullable(selected);
     }
 
-    private String buildEmbeddingText(JobPostingMessage message) {
+    private String buildEmbeddingText(String title, Collection<String> skills, String industry, String description) {
         List<String> parts = new ArrayList<>();
 
-        String title = message.getTitle();
         if (title != null && !title.isBlank()) {
             parts.add("Job title:\n" + title.trim());
         }
 
-        List<String> skills = message.getSkills();
         if (skills != null && !skills.isEmpty()) {
             String skillText = skills.stream()
                     .filter(skill -> skill != null && !skill.isBlank())
@@ -116,7 +131,6 @@ public class CategoryClassificationServiceImpl implements CategoryClassification
             }
         }
 
-        String industry = message.getIndustry();
         if (industry != null && !industry.isBlank()) {
             String industryText = Arrays.stream(industry.split(","))
                     .map(String::trim)
@@ -127,7 +141,7 @@ public class CategoryClassificationServiceImpl implements CategoryClassification
             }
         }
 
-        String descriptionText = HtmlTextUtils.toPlainText(message.getDescription());
+        String descriptionText = HtmlTextUtils.toPlainText(description);
         if (!descriptionText.isBlank()) {
             parts.add("Job description:\n" + descriptionText);
         }

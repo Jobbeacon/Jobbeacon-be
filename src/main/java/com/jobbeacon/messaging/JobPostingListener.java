@@ -13,7 +13,8 @@ public class JobPostingListener {
 
     private final com.jobbeacon.service.JobService jobService;
 
-    @RabbitListener(queues = "${app.rabbitmq.job-posting.queue}")
+    @RabbitListener(queues = "${app.rabbitmq.job-posting.queue}",
+            concurrency = "${app.rabbitmq.job-posting.concurrency:1}")
     public void handleJobPostingMessage(JobPostingMessage message) {
         log.debug("Received job posting: {}", message);
         try {

@@ -78,6 +78,15 @@ public class GeminiChatClient {
     }
 
     public String generateJson(String systemPrompt, String userPrompt) {
+        return generateJson(systemPrompt, userPrompt, false);
+    }
+
+    /** {@link #generateJson} for work that can be done later, see {@link GeminiRetryExecutor#executeFailFast}. */
+    public String generateJsonFailFast(String systemPrompt, String userPrompt) {
+        return generateJson(systemPrompt, userPrompt, true);
+    }
+
+    private String generateJson(String systemPrompt, String userPrompt, boolean failFast) {
         if (userPrompt == null || userPrompt.isBlank()) {
             throw new IllegalArgumentException("Cannot generate content from empty prompt");
         }
@@ -90,8 +99,11 @@ public class GeminiChatClient {
         }
 
         GenerateContentConfig config = configBuilder.build();
-        return retryExecutor.execute("generateContent", chatModels,
-                (client, model) -> extractText(client.models.generateContent(model, userPrompt, config)));
+        GeminiRetryExecutor.GeminiCall<String> call =
+                (client, model) -> extractText(client.models.generateContent(model, userPrompt, config));
+        return failFast
+                ? retryExecutor.executeFailFast("generateContent", chatModels, call)
+                : retryExecutor.execute("generateContent", chatModels, call);
     }
 
     public GenerateContentResponse generateWithTools(String systemPrompt, List<Content> contents, List<Tool> tools) {

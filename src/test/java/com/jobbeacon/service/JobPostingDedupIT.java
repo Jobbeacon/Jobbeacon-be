@@ -111,8 +111,10 @@ class JobPostingDedupIT {
   @BeforeEach
   void setUp() {
     jdbc.execute("truncate job_location, job_source_mapping, job_search_outbox, graph_sync_outbox, job, job_source, company cascade");
-    when(skillResolutionService.resolveSkills(any())).thenReturn(new HashSet<>());
-    when(categoryClassificationService.classifyDeepestCategory(any())).thenReturn(Optional.empty());
+    when(skillResolutionService.resolveJobSkills(any()))
+        .thenReturn(new SkillResolutionService.JobSkills(new HashSet<>(), List.of(), false));
+    when(categoryClassificationService.classify(any(JobPostingMessage.class)))
+        .thenReturn(CategoryClassificationService.Outcome.of(CategoryClassificationService.Outcome.Status.UNCLASSIFIED));
     when(locationMappingService.map(any())).thenAnswer(call ->
         new LocationMappingService.MappedLocation(call.getArgument(0), null, null));
   }

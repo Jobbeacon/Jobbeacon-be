@@ -90,7 +90,7 @@ public class SemanticEmbeddingWorker {
         }
         float[] embedding;
         try {
-            embedding = embeddingClient.embed(text, taskType);
+            embedding = embeddingClient.embedFailFast(text, taskType);
         } catch (RuntimeException e) {
             repository.countFailure(kind, id);
             log.warn("Embedding {} {} failed, trying again later: {}", kind, id, e.getMessage());
