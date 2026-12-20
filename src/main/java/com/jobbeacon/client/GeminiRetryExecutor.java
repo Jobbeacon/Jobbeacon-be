@@ -29,7 +29,11 @@ import java.util.function.Predicate;
  *   <li>the model cannot take the request (400) or gives no usable answer: next model;</li>
  *   <li>other errors: thrown.</li>
  * </ul>
- * A model and key that failed are left out of the next calls for a while, then the best model is used again.
+ * A model and key that failed are left out of the next calls for a while, then the best model is used again. A key
+ * whose daily quota is used up is left out longer ({@code app.gemini.daily-quota-cooldown}).
+ * <p>
+ * {@link #executeFailFast} is for work that can wait for later: it makes a single pass, and fails at once with
+ * {@link GeminiUnavailableException} when every model and key is resting, instead of waiting for them.
  */
 @Slf4j
 @Component
@@ -81,10 +85,50 @@ public class GeminiRetryExecutor {
     @Value("${app.gemini.total-timeout:90s}")
     private Duration totalTimeout;
 
+    @Value("${app.gemini.daily-quota-cooldown:10m}")
+    private Duration dailyQuotaCooldown = Duration.ofMinutes(10);
+
+    private static final GeminiRetryPolicy SINGLE_PASS = new GeminiRetryPolicy(0, 0, 1.0);
+
     /** Background work: default policy, and no new request once {@code app.gemini.total-timeout} is over. */
     public <T> T execute(String operation, List<String> models, GeminiCall<T> call) {
         return execute(operation, models, new GeminiRetryPolicy(maxRetries, initialDelayMs, multiplier),
                 Instant.now().plus(totalTimeout), call);
+    }
+
+    /**
+     * One pass over the models and keys that are not resting, without waiting between rounds. Throws
+     * {@link GeminiUnavailableException} when all of them are resting, or when the pass failed for a reason that
+     * should clear up by itself (quota, overload, timeout); other errors are thrown as they are.
+     */
+    public <T> T executeFailFast(String operation, List<String> models, GeminiCall<T> call) {
+        if (clientPool.isConfigured() && !isAvailable(models)) {
+            throw new GeminiUnavailableException(operation, null);
+        }
+        try {
+            return execute(operation, models, SINGLE_PASS, Instant.now().plus(totalTimeout), call);
+        } catch (GeminiDeadlineExceededException e) {
+            throw new GeminiUnavailableException(operation, e);
+        } catch (RetryableFailure e) {
+            throw new GeminiUnavailableException(operation, e.getCause());
+        }
+    }
+
+    /** Whether some key can be tried now with one of these models, i.e. not all of them are resting. */
+    public boolean isAvailable(List<String> models) {
+        if (!clientPool.isConfigured()) {
+            return false;
+        }
+        Instant now = Instant.now();
+        for (String model : models) {
+            for (int key = 0; key < clientPool.size(); key++) {
+                Cooldown cooldown = cooldowns.get(new Target(model, key));
+                if (cooldown == null || !cooldown.until().isAfter(now)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public <T> T execute(String operation, List<String> models, GeminiRetryPolicy policy, Instant deadline,
@@ -105,6 +149,9 @@ public class GeminiRetryExecutor {
             }
             if (!pass.retryable() || round > policy.maxRetries()) {
                 log.error("[Gemini] {} failed on every model and key (round {}): {}", operation, round, describe(error));
+                if (pass.retryable() && policy == SINGLE_PASS) {
+                    throw new RetryableFailure(error);
+                }
                 throw error;
             }
             checkDeadline(operation, deadline, delayMs, error);
@@ -141,7 +188,7 @@ public class GeminiRetryExecutor {
                         operation, target.model(), target.key() + 1, failure, describe(e));
                 lastError = e;
                 switch (failure) {
-                    case KEY_BUSY -> coolDown(target, COOLDOWN, false);
+                    case KEY_BUSY -> coolDown(target, isDailyQuota(e) ? dailyQuotaCooldown : COOLDOWN, false);
                     case KEY_UNUSABLE -> coolDown(target, UNUSABLE_COOLDOWN, true);
                     case MODEL_HANGS -> {
                         coolDown(target, COOLDOWN, false);
@@ -215,6 +262,12 @@ public class GeminiRetryExecutor {
         return code == BAD_REQUEST ? Failure.MODEL_REJECTS : Failure.FATAL;
     }
 
+    /** A 429 for the quota of the day ("...PerDay..." quota id) will not clear within a minute. */
+    private boolean isDailyQuota(RuntimeException e) {
+        return e instanceof ApiException apiException && apiException.message() != null
+                && apiException.message().contains("PerDay");
+    }
+
     /** Gemini answers a wrong key with 400 "API key not valid", not 401. */
     private boolean isInvalidKey(ApiException e) {
         return e.code() == BAD_REQUEST && e.message() != null && e.message().contains("API key");
@@ -245,6 +298,22 @@ public class GeminiRetryExecutor {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw cause;
+        }
+    }
+
+    /** Carries a retryable error of a single pass out of {@link #execute} to {@link #executeFailFast}. */
+    private static class RetryableFailure extends RuntimeException {
+
+        RetryableFailure(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    /** Gemini cannot be used now (quota, overload, timeout): the work should be tried again later. */
+    public static class GeminiUnavailableException extends RuntimeException {
+
+        public GeminiUnavailableException(String operation, Throwable lastError) {
+            super("Gemini " + operation + " is unavailable now", lastError);
         }
     }
 

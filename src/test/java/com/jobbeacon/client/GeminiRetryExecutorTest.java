@@ -4,6 +4,7 @@ import com.google.genai.Client;
 import com.google.genai.errors.ApiException;
 import com.google.genai.errors.GenAiIOException;
 import com.jobbeacon.client.GeminiRetryExecutor.GeminiDeadlineExceededException;
+import com.jobbeacon.client.GeminiRetryExecutor.GeminiUnavailableException;
 import com.jobbeacon.exception.GeminiEmptyResponseException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -147,6 +148,64 @@ class GeminiRetryExecutorTest {
         assertThatThrownBy(() -> executor.execute("op", MODELS, new GeminiRetryPolicy(5, 1, 1),
                 Instant.now().minusSeconds(1), this::call)).isInstanceOf(GeminiDeadlineExceededException.class);
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void failFastMakesOnePassAndReportsGeminiUnavailable() {
+        fail("best", error(429));
+        fail("second", error(429));
+
+        assertThatThrownBy(this::runFailFast).isInstanceOf(GeminiUnavailableException.class);
+        assertThat(calls).containsExactly("best1", "best2", "best3", "second1", "second2", "second3");
+    }
+
+    @Test
+    void failFastCallsNothingWhileEveryKeyIsResting() {
+        fail("best", error(429));
+        fail("second", error(429));
+        assertThatThrownBy(this::runFailFast).isInstanceOf(GeminiUnavailableException.class);
+        calls.clear();
+
+        assertThat(executor.isAvailable(MODELS)).isFalse();
+        assertThatThrownBy(this::runFailFast).isInstanceOf(GeminiUnavailableException.class);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void failFastAnswersWhenAKeyWorks() {
+        failures.put("best1", error(429));
+
+        assertThat(runFailFast()).isEqualTo("best2");
+    }
+
+    @Test
+    void failFastThrowsOtherErrorsAsTheyAre() {
+        fail("best", error(400));
+        fail("second", error(400));
+
+        assertThatThrownBy(this::runFailFast).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void dailyQuotaRestsTheKeyLonger() {
+        ReflectionTestUtils.setField(executor, "dailyQuotaCooldown", Duration.ofHours(2));
+        failures.put("best1", new ApiException(429, "RESOURCE_EXHAUSTED",
+                "Quota exceeded, quotaId: EmbedContentRequestsPerDayPerUserPerProjectPerModel-FreeTier"));
+        failures.put("best2", error(429));
+        run();
+
+        Map<?, ?> cooldowns = (Map<?, ?>) ReflectionTestUtils.getField(executor, "cooldowns");
+        List<Instant> untils = cooldowns.values().stream()
+                .map(cooldown -> (Instant) ReflectionTestUtils.invokeMethod(cooldown, "until"))
+                .sorted()
+                .toList();
+        assertThat(untils).hasSize(2);
+        assertThat(untils.get(0)).isBefore(Instant.now().plus(Duration.ofMinutes(2)));
+        assertThat(untils.get(1)).isAfter(Instant.now().plus(Duration.ofHours(1)));
+    }
+
+    private String runFailFast() {
+        return executor.executeFailFast("op", MODELS, this::call);
     }
 
     private String run() {

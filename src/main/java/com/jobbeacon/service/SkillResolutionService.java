@@ -35,4 +35,19 @@ public interface SkillResolutionService {
      * alias of an existing skill is skipped. Aliases may still be created.
      */
     Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups, boolean allowCreate);
+
+    /**
+     * For crawled postings: like {@link #resolveSkills}, but Gemini is not waited for. A raw name that needs Gemini
+     * while it cannot be used, or fails, is returned in {@link JobSkills#pending()} and nothing is created for it (a
+     * skill made without its embedding would never be matched with its aliases), so that it can be resolved later.
+     */
+    JobSkills resolveJobSkills(List<String> rawSkills);
+
+    /**
+     * @param skills      the skills found
+     * @param pending     raw names to resolve later
+     * @param unavailable Gemini could not be used now for some of them (as opposed to failing for another reason)
+     */
+    record JobSkills(Set<Skill> skills, List<String> pending, boolean unavailable) {
+    }
 }

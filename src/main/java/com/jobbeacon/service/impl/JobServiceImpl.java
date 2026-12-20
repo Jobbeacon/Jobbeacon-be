@@ -26,6 +26,7 @@ import com.jobbeacon.repository.JobLocationRepository;
 import com.jobbeacon.repository.JobElasticsearchRepository;
 import com.jobbeacon.graph.GraphSyncOutboxService;
 import com.jobbeacon.recrawl.BackoffEngine;
+import com.jobbeacon.repository.JobEnrichmentRepository;
 import com.jobbeacon.repository.JobRepository;
 import com.jobbeacon.repository.JobSourceMappingRepository;
 import com.jobbeacon.repository.JobSourceRepository;
@@ -82,6 +83,7 @@ public class JobServiceImpl implements JobService {
     private final JobLocationRepository jobLocationRepository;
     private final JobSearchOutboxService jobSearchOutboxService;
     private final GraphSyncOutboxService graphSyncOutboxService;
+    private final JobEnrichmentRepository jobEnrichmentRepository;
     private final SemanticEmbeddingRepository semanticEmbeddingRepository;
     private final JobElasticsearchRepository jobElasticsearchRepository;
     private final CategoryRepository categoryRepository;
@@ -118,10 +120,13 @@ public class JobServiceImpl implements JobService {
 
         Company company = resolveCompany(message);
 
-        Set<Skill> skills = skillResolutionService.resolveSkills(message.getSkills());
+        // Gemini is not waited for: what it cannot do now is recorded below and filled in by JobEnrichmentWorker.
+        SkillResolutionService.JobSkills jobSkills = skillResolutionService.resolveJobSkills(message.getSkills());
+        Set<Skill> skills = jobSkills.skills();
 
+        CategoryClassificationService.Outcome categoryOutcome = categoryClassificationService.classify(message);
         Set<Category> categories = new HashSet<>();
-        categoryClassificationService.classifyDeepestCategory(message).ifPresent(categories::add);
+        categoryOutcome.categoryIfAny().ifPresent(categories::add);
 
         List<String> rawLocations = new ArrayList<>();
         if (message.getLocation() != null && !message.getLocation().trim().isEmpty()) {
@@ -166,6 +171,7 @@ public class JobServiceImpl implements JobService {
 
         job = jobRepository.save(job);
         jobDeduplicationService.saveBands(job.getId(), fp.bands());
+        jobEnrichmentRepository.save(job.getId(), categoryOutcome.pending(), message.getIndustry(), jobSkills.pending());
         List<JobLocation> jobLocations;
         if (!isNew && mappedLocations.isEmpty()) {
             jobLocations = jobLocationRepository.findByJobId(job.getId());

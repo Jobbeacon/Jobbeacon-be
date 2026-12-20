@@ -36,6 +36,12 @@ Toàn bộ cấu hình mặc định nằm ở [`src/main/resources/application.
 | `SEMANTIC_MATCHING_ENABLED` | `true` | Embed CV/vị trí mong muốn và job ở nền để gợi ý việc làm theo nghĩa; tắt thì gợi ý chỉ dựa trên graph và từ trong chức danh |
 | `SEMANTIC_MATCHING_INTERVAL` | `PT30S` | Thời gian nghỉ giữa hai lượt chạy nền |
 | `SEMANTIC_MATCHING_BATCH_SIZE` | `50` | Số CV và số job embed mỗi lượt (mỗi loại) |
+| `GEMINI_DAILY_QUOTA_COOLDOWN` | `10m` | Key hết quota theo ngày (429, quota `...PerDay...`) bị bỏ qua trong khoảng này |
+| `JOB_POSTING_CONCURRENCY` | `1` | Số consumer của queue `job-posting.parsed`. Tăng lên thì xả backlog nhanh hơn, nhưng hai tin của một công ty mới có thể tạo công ty hai lần |
+| `JOB_ENRICHMENT_ENABLED` | `true` | Job crawl được lưu ngay, không chờ Gemini; khi Gemini không dùng được (hết quota, quá tải) thì category và skill mới được điền bù ở nền (bảng `job_enrichment_pending`) |
+| `JOB_ENRICHMENT_INTERVAL` | `PT1M` | Thời gian nghỉ giữa hai lượt điền bù |
+| `JOB_ENRICHMENT_BATCH_SIZE` | `50` | Số job điền bù mỗi lượt; lượt dừng ngay khi Gemini lại không dùng được |
+| `JOB_ENRICHMENT_MAX_ATTEMPTS` | `5` | Số lần lỗi (không tính hết quota) trước khi bỏ qua một job |
 | `CHAT_DAILY_LIMIT` | `100` | Số tin nhắn chatbot mỗi user mỗi ngày (giờ Việt Nam), đếm trong Redis; vượt thì trả 429 `chat_daily_limit` trước khi gọi Gemini. `0` = không giới hạn |
 | `CHAT_LOG_ENABLED` | `true` | Ghi mỗi lượt chatbot vào `chat_turn_log`/`chat_tool_call_log` để admin thống kê (`GET /api/v1/admin/chat-stats`). Chỉ lưu tool, tham số, outcome, model, token, độ trễ; không lưu nội dung tin nhắn |
 | `CHAT_LOG_RETENTION` | `180d` | Log cũ hơn thời gian này bị xoá lúc 03:30 hằng đêm; `0d` để giữ mãi |

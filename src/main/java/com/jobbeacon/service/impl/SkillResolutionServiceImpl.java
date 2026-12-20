@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobbeacon.client.GeminiChatClient;
 import com.jobbeacon.client.GeminiEmbeddingClient;
+import com.jobbeacon.client.GeminiRetryExecutor.GeminiUnavailableException;
 import com.jobbeacon.entity.Skill;
 import com.jobbeacon.entity.SkillAlias;
 import com.jobbeacon.repository.SkillAliasRepository;
@@ -20,6 +21,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -113,7 +115,29 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
      * are created in their own REQUIRES_NEW transactions, then read again in the caller's context.
      */
     @Override
+    public JobSkills resolveJobSkills(List<String> rawSkills) {
+        Deferral deferral = new Deferral();
+        Map<String, Skill> resolved = resolveSkillMap(rawSkills, Integer.MAX_VALUE, true, deferral);
+        return new JobSkills(new HashSet<>(resolved.values()), List.copyOf(deferral.pending), deferral.unavailable);
+    }
+
+    @Override
     public Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups, boolean allowCreate) {
+        return resolveSkillMap(rawSkills, maxNewLookups, allowCreate, null);
+    }
+
+    /**
+     * Collects the raw names left for later, in the mode where Gemini is not waited for. Once Gemini is found
+     * unavailable, the remaining unknown names are left for later without calling it again.
+     */
+    private static final class Deferral {
+        private final List<String> pending = new ArrayList<>();
+        private boolean unavailable;
+    }
+
+    /** {@code deferral} null: Gemini is waited for, and a skill is created without embedding when it fails. */
+    private Map<String, Skill> resolveSkillMap(List<String> rawSkills, int maxNewLookups, boolean allowCreate,
+                                               Deferral deferral) {
         Map<String, Skill> resolved = new LinkedHashMap<>();
         if (rawSkills == null || rawSkills.isEmpty()) {
             return resolved;
@@ -138,9 +162,22 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
                     skipped++;
                     continue;
                 }
+                if (deferral != null && deferral.unavailable) {
+                    deferral.pending.add(name);
+                    continue;
+                }
                 newLookups++;
-                resolveNewSkill(name, normalized, allowCreate).ifPresent(skill -> resolved.put(normalized, skill));
+                resolveNewSkill(name, normalized, allowCreate, deferral)
+                        .ifPresent(skill -> resolved.put(normalized, skill));
+            } catch (Deferred e) {
+                deferral.pending.add(name);
+                deferral.unavailable |= e.getCause() instanceof GeminiUnavailableException;
             } catch (RuntimeException e) {
+                if (deferral != null) {
+                    log.warn("[resolveSkillMap] Failed to resolve skill '{}'. Try again later.", name, e);
+                    deferral.pending.add(name);
+                    continue;
+                }
                 log.warn("[resolveSkillMap] Failed to resolve skill '{}'. Skip it.", name, e);
             }
         }
@@ -151,11 +188,24 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
         return resolved;
     }
 
-    private Optional<Skill> resolveNewSkill(String name, String normalized, boolean allowCreate) {
+    /** Gemini failed while it is not waited for: the raw name is left for later. */
+    private static final class Deferred extends RuntimeException {
+
+        Deferred(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    private Optional<Skill> resolveNewSkill(String name, String normalized, boolean allowCreate, Deferral deferral) {
         float[] embedding;
         try {
-            embedding = geminiEmbeddingClient.embed(name, EMBEDDING_TASK_TYPE);
-        } catch (Exception e) {
+            embedding = deferral != null
+                    ? geminiEmbeddingClient.embedFailFast(name, EMBEDDING_TASK_TYPE)
+                    : geminiEmbeddingClient.embed(name, EMBEDDING_TASK_TYPE);
+        } catch (RuntimeException e) {
+            if (deferral != null) {
+                throw new Deferred(e);
+            }
             if (!allowCreate) {
                 log.warn("[resolveSkill] Failed to embed skill '{}'. Skip it (creation disabled).", name, e);
                 return Optional.empty();
@@ -175,7 +225,7 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
             return createSkill(name, normalized, embedding);
         }
 
-        Optional<Skill> matched = classifyWithLlm(name, candidates);
+        Optional<Skill> matched = classifyWithLlm(name, candidates, deferral != null);
         if (matched.isPresent()) {
             Skill skill = matched.get();
             log.info("[resolveSkill] '{}' classified as alias of '{}'", name, skill.getName());
@@ -195,12 +245,18 @@ public class SkillResolutionServiceImpl implements SkillResolutionService {
                 .or(() -> skillAliasRepository.findSkillByNormalizedAlias(normalized));
     }
 
-    private Optional<Skill> classifyWithLlm(String name, List<SkillDistance> candidates) {
+    private Optional<Skill> classifyWithLlm(String name, List<SkillDistance> candidates, boolean deferrable) {
         String prompt = buildClassificationPrompt(name, candidates);
         String response;
         try {
-            response = geminiChatClient.generateJson(CLASSIFICATION_SYSTEM_PROMPT, prompt);
-        } catch (Exception e) {
+            response = deferrable
+                    ? geminiChatClient.generateJsonFailFast(CLASSIFICATION_SYSTEM_PROMPT, prompt)
+                    : geminiChatClient.generateJson(CLASSIFICATION_SYSTEM_PROMPT, prompt);
+        } catch (RuntimeException e) {
+            if (deferrable) {
+                // A wrong "new skill" would duplicate an existing one: decide when Gemini answers.
+                throw new Deferred(e);
+            }
             log.error("[classifyWithLlm] Failed to call LLM for skill '{}'. Treat as new skill.", name, e);
             return Optional.empty();
         }
